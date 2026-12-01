@@ -203,7 +203,25 @@ function parseReading(raw){
       if(actual!==expected)issues.push('Tekstnumrene er ikke fortløbende ved Tekst '+actual+'.');
     }
   }
-  return {rows,duration,issues,expected:found.length};
+  if(!found.length){
+    const lines=clean.split('\n').map(x=>x.trim()).filter(Boolean);
+    const fraction=/(\d+)\s*\/\s*(\d+)/g;
+    const ignore=/^(prøve|i alt|total|blanks?|rigtige svar|opgave|dato|tid|karakter|samlet resultat)\b/i;
+    for(let i=0;i<lines.length;i++){
+      let line=lines[i], matches=[...line.matchAll(fraction)], title=line;
+      if(matches.length){title=line.slice(0,matches[0].index).trim();}
+      else if(!ignore.test(line)&&i+1<lines.length){
+        const next=lines[i+1], pairs=[...next.matchAll(fraction)];
+        if(pairs.length&&next.slice(0,pairs[0].index).trim()===''){matches=pairs;i++;}
+      }
+      if(!matches.length||ignore.test(title))continue;
+      if(!title||matches.length!==2){issues.push('Ufuldstændige pointtal ved '+(title||'ukendt tekst')+'.');continue;}
+      const [a,b]=matches,blank=+a[1],right=+b[1],max=+a[2];
+      if(max<=0||max!==+b[2]||blank+right>max){issues.push('Ugyldig pointfordeling ved '+title+'.');continue;}
+      rows.push({index:rows.length+1,name:title,blank,right,max});
+    }
+  }
+  return {rows,duration,issues,expected:found.length||rows.length+issues.length};
 }
 const originalBind=bind;
 bind=function(){
