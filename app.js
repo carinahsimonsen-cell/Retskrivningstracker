@@ -914,7 +914,7 @@ function libraryEditor(id){
  const l=db.libraryTests.find(x=>x.id===id);if(!l)return;
  const v=libraryLatest(l),rawCats=(v.categories||[]).map(c=>c.max?`${c.name} 0/${c.max}`:c.name).join('\n');
  const rawGrades=(v.grades||[]).map(g=>`${g.min} - ${g.max}    ${g.grade}`).join('\n');
- modal('Rediger prøve i biblioteket',`<div class="field"><label>Prøvens navn</label><input id="libName" value="${esc(l.name)}"></div><div class="formgrid"><div class="field"><label>Fag</label><select id="libKind"><option value="spelling" ${l.kind==='spelling'?'selected':''}>Retskrivning</option><option value="reading" ${l.kind==='reading'?'selected':''}>Læsning</option></select></div><div class="field"><label>Klassetrin</label><select id="libGrade">${[7,8,9].map(g=>`<option value="${g}" ${l.gradeLevel===String(g)?'selected':''}>${g}. klasse</option>`).join('')}</select></div></div>${providerInput("libProvider",l.provider||"")}<div class="field"><label>Opgavetyper og pointfordeling (valgfrit)</label><textarea id="libCats" rows="6" placeholder="Fx: Komma 0/10&#10;Indsætningsdiktat 0/44">${esc(rawCats)}</textarea></div><div class="field"><label>Karaktergrænser (valgfrit)</label><textarea id="libGrades" rows="6" placeholder="Fx: 0 - 10    00&#10;11 - 20    02">${esc(rawGrades)}</textarea></div><p class="hint">Ændringer i læseteksternes titler vises også på tidligere elevresultater. Pointfordeling og elevresultater bevares uændret. Andre ændringer gælder kun fremtidige registreringer.</p>`,()=>{
+ modal('Rediger prøve i biblioteket',`<div class="field"><label>Prøvens navn</label><input id="libName" value="${esc(l.name)}"></div><div class="formgrid"><div class="field"><label>Fag</label><select id="libKind"><option value="spelling" ${l.kind==='spelling'?'selected':''}>Retskrivning</option><option value="reading" ${l.kind==='reading'?'selected':''}>Læsning</option></select></div><div class="field"><label>Klassetrin</label><select id="libGrade">${[7,8,9].map(g=>`<option value="${g}" ${l.gradeLevel===String(g)?'selected':''}>${g}. klasse</option>`).join('')}</select></div></div>${providerInput("libProvider",l.provider||"")}<div class="field"><label>Opgavetyper og pointfordeling (valgfrit)</label><textarea id="libCats" rows="6" placeholder="Fx: Komma 0/10&#10;Indsætningsdiktat 0/44">${esc(rawCats)}</textarea></div><div class="field"><label>Karaktergrænser (valgfrit)</label><textarea id="libGrades" rows="6" placeholder="Fx: 0 - 10    00&#10;11 - 20    02">${esc(rawGrades)}</textarea></div><p class="hint">Ændringer gælder nye prøver og klassetilknytninger uden elevregistreringer. Tidligere registrerede prøver bevares uændret.</p>`,()=>{
   const name=$('#libName').value.trim(),kind=$('#libKind').value,gradeLevel=$('#libGrade').value,raw=$('#libCats').value.trim(),gRaw=$('#libGrades').value.trim();
   if(!name)return alert('Angiv prøvens navn.');
   const parsed=parsePairs(raw),lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
@@ -930,11 +930,19 @@ function libraryEditor(id){
   // historical student results, but update the displayed test name everywhere.
   const previousName=l.name;
   if(name!==previousName){
-    db.tests.filter(t=>t.libraryId===l.id).forEach(t=>{t.name=name});
+    db.tests.filter(t=>t.libraryId===l.id&&!db.results.some(r=>r.testId===t.id)).forEach(t=>{t.name=name});
   }
   l.name=name;l.provider=$('#libProvider').value.trim();l.gradeLevel=gradeLevel;l.kind=kind;
   if(contentChanged)l.versions.push({number:v.number+1,name,categories,grades,createdAt:today()});
   else v.name=name;
+  // Refresh only unused class copies, including copies left behind by earlier edits.
+  const latest=libraryLatest(l);
+  for(const t of db.tests){
+   if(t.libraryId!==l.id||db.results.some(r=>r.testId===t.id))continue;
+   t.categories=cloneTestData(latest.categories||[]).map(c=>({...c,id:uid()}));
+   t.grades=cloneTestData(latest.grades||[]);
+   t.libraryVersion=latest.number;t.kind=l.kind;
+  }
   save();$('#modal').remove();render();toast('Prøven er opdateret – tidligere resultater er uændrede');
   });
  },'Gem prøve');
