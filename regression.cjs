@@ -23,4 +23,5 @@ test('Student bars zero comprehension',`speedStudentBars([{f:0,mf:0,group:'a',gr
 test('Class bars partial and zero',`(()=>{const h=speedClassBars([{name:'A',w:160,j:null},{name:'B',f:0},{name:'C'}],[200,225]);return h.includes('160')&&h.includes('Ikke registreret')&&!h.includes('NaN')})()`);
 test('Class comprehension zero',`speedClassBars([{name:'A',f:0}],null,true).includes('>0</text>')`);
 test('Student chart no maximum width',`speedStudentBars([{w:400,goal:[200,225],grade:7,group:'a',label:'Dec.'}],false).includes('max-width:none')`);
+test('Combined class chart comprehension',`(()=>{const h=speedClassBars([{name:'A',w:200,j:160,f:80},{name:'B',w:100,j:0,f:0},{name:'C',f:50},{name:'D',w:150,j:null,f:null}],[200,225]);return h.includes('160 · 80 %')&&h.includes('0 · 0 %')&&h.includes('Forståelse: 50 %')&&h.includes('Mangler tid')&&!h.includes('null %')&&!h.includes('NaN')})()`);
 console.log(count+' tests');
