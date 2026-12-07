@@ -20,4 +20,7 @@ test('Text reference 7th grade',`(()=>{const r=speedTextReference({words:1200,gr
 test('Text reference 9th grade',`speedReferenceLabel(speedTextReference({words:1000,gradeLevel:9}))==='≤ 4:00'`);
 test('Student bars partial result',`(()=>{const h=speedStudentBars([{w:200,j:null,f:null,goal:[200,225],grade:7,group:'a',label:'Dec.',reference:speedTextReference({words:1200,gradeLevel:7}),questions:10,words:1200,name:'A'}],false);return h.includes('5:20–6:00')&&h.includes('circle')&&!h.includes('NaN')&&!h.includes('height="0"')})()`);
 test('Student bars zero comprehension',`speedStudentBars([{f:0,mf:0,group:'a',grade:7,label:'Dec.'}],true).includes('Klassens median: 0')`);
+test('Class bars partial and zero',`(()=>{const h=speedClassBars([{name:'A',w:160,j:null},{name:'B',f:0},{name:'C'}],[200,225]);return h.includes('160')&&h.includes('Ikke registreret')&&!h.includes('NaN')})()`);
+test('Class comprehension zero',`speedClassBars([{name:'A',f:0}],null,true).includes('>0</text>')`);
+test('Student chart no maximum width',`speedStudentBars([{w:400,goal:[200,225],grade:7,group:'a',label:'Dec.'}],false).includes('max-width:none')`);
 console.log(count+' tests');
