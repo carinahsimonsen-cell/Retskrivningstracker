@@ -1745,22 +1745,21 @@ function printSetComment(comments,id,value){
  const text=String(value??'');
  if(text.trim())comments.set(id,text);else comments.delete(id);
 }
-// Find gemte kommentarer for den viste klasse, også fra andre prøvetyper.
-function printCommentDrafts(sessionId,roster){
+// Find gemte kommentarer for den viste klasse og prøvetype.
+function printCommentDrafts(sessionId,roster,currentKind=speedMode?'speed':activeKind){
  const drafts=[],pupilIds=new Set(roster.map(s=>s.id));
  try{
   for(let i=0;i<localStorage.length;i++){
    const key=localStorage.key(i);if(!key?.startsWith(PRINT_COMMENT_PREFIX))continue;
    let context;try{context=JSON.parse(key.slice(PRINT_COMMENT_PREFIX.length))}catch{continue}
-   if(!Array.isArray(context)||context[0]!==sessionId||!Object.hasOwn(PRINT_KINDS,context[1])||!Array.isArray(context[2])||!context[2].length)continue;
+   if(!Array.isArray(context)||context[0]!==sessionId||context[1]!==currentKind||!Object.hasOwn(PRINT_KINDS,context[1])||!Array.isArray(context[2])||!context[2].length)continue;
    const [,kind,ids]=context,tests=printTestsFor(kind,sessionId,'history').filter(t=>ids.includes(t.id));
    if(tests.length!==ids.length||printCommentKey(kind,sessionId,tests)!==key)continue;
    const comments=printLoadComments(key),count=[...comments.keys()].filter(id=>pupilIds.has(id)).length;
    if(count)drafts.push({key,kind,tests,count,total:roster.length});
   }
  }catch{}
- const currentKind=speedMode?'speed':activeKind;
- return drafts.sort((a,b)=>Number(b.kind===currentKind)-Number(a.kind===currentKind)||printTestDate(b.kind,b.tests.at(-1)).localeCompare(printTestDate(a.kind,a.tests.at(-1)))||a.key.localeCompare(b.key));
+ return drafts.sort((a,b)=>printTestDate(b.kind,b.tests.at(-1)).localeCompare(printTestDate(a.kind,a.tests.at(-1)))||a.key.localeCompare(b.key));
 }
 function printDraftLabel(draft){
  return PRINT_KINDS[draft.kind]+' · '+draft.tests.map(t=>t.name||'Prøve').join(' / ')+' · '+draft.count+' af '+draft.total+' elever med kommentar';

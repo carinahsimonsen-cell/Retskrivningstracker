@@ -223,23 +223,24 @@ test('Overview draft shortcut counts only valid pupil comments in current class'
  printSaveComments(printCommentKey('speed','p7',printTestsFor('speed','p7','year')),new Map([['a7','previous year']]));
  printSaveComments(printCommentKey('speed','p8',[{id:'deleted test'}]),new Map([['a8','deleted test']]));
  localStorage.setItem(PRINT_COMMENT_PREFIX+'invalid','anything');
- if(printCommentDrafts('p8',roster).length)return false;
+ if(printCommentDrafts('p8',roster,'speed').length)return false;
  printSaveComments(key,new Map([['a8','First'],['c8',' '],['deleted','deleted pupil']]));
- let d=printCommentDrafts('p8',roster);
+ let d=printCommentDrafts('p8',roster,'speed');
  if(d.length!==1||d[0].key!==key||printDraftButtonText(d)!=='Fortsæt lærerkommentarer (1 af 3)')return false;
  printSaveComments(read,new Map([['b8','Feedback']]));
- d=printCommentDrafts('p8',roster);
- if(d.length!==2||!printDraftButtonText(d).includes('2 prøveudvalg')||!d.some(x=>x.kind==='reading'&&printDraftLabel(x).includes('Læsning')))return false;
+ d=printCommentDrafts('p8',roster,'speed');
+ const readingDrafts=printCommentDrafts('p8',roster,'reading');
+ if(d.length!==1||d[0].kind!=='speed'||readingDrafts.length!==1||readingDrafts[0].key!==read||!printDraftLabel(readingDrafts[0]).includes('Læsning')||printCommentDrafts('p8',roster,'spelling').length)return false;
  printSaveComments(read,new Map());printSaveComments(key,new Map(roster.map(s=>[s.id,'Complete'])));
- if(printDraftButtonText(printCommentDrafts('p8',roster))!=='Åbn lærerkommentarer (3 af 3)')return false;
+ if(printDraftButtonText(printCommentDrafts('p8',roster,'speed'))!=='Åbn lærerkommentarer (3 af 3)')return false;
  printSaveComments(key,new Map());
- return !printDraftButtonText(printCommentDrafts('p8',roster));
+ return !printDraftButtonText(printCommentDrafts('p8',roster,'speed'));
 })()`);
 test('Overview shortcut appears, updates count and disappears when comments cleared',String.raw`(()=>{
- const prior={query:document.querySelector,create:document.createElement,page,session:selectedSession};
+ const prior={query:document.querySelector,create:document.createElement,page,session:selectedSession,speedMode,activeKind};
  let button=null;const print={parentElement:{insertBefore(b,before){if(before!==print)throw Error('wrong button');button=b}}};
  document.querySelector=s=>s==='#studentPrint'?print:s==='#resumeComments'?button:null;
- document.createElement=()=>({remove(){button=null}});page='overview';selectedSession='p8';
+ document.createElement=()=>({remove(){button=null}});page='overview';selectedSession='p8';speedMode=true;
  try{
   const key=printCommentKey('speed','p8',printTestsFor('speed','p8','year')),c=new Map();
   printRefreshCommentsShortcut();if(button)return false;
@@ -247,27 +248,40 @@ test('Overview shortcut appears, updates count and disappears when comments clea
   if(!button||button.id!=='resumeComments'||!button.textContent.includes('1 af 3')||button.onclick!==printResumeComments)return false;
   const original=button;c.set('b8','Second');printSaveComments(key,c);printRefreshCommentsShortcut();
   if(button!==original||!button.textContent.includes('2 af 3'))return false;
+  speedMode=false;activeKind='reading';printRefreshCommentsShortcut();if(button)return false;
+  const readingKey=printCommentKey('reading','p8',printTestsFor('reading','p8','year'));
+  printSaveComments(readingKey,new Map([['a8','Reading feedback']]));printRefreshCommentsShortcut();
+  if(!button||!button.textContent.includes('1 af 3'))return false;
+  activeKind='spelling';printRefreshCommentsShortcut();if(button)return false;
+  const spellingKey=printCommentKey('spelling','p8',printTestsFor('spelling','p8','year'));
+  printSaveComments(spellingKey,new Map([['a8','Spelling feedback'],['b8','Feedback'],['c8','Feedback']]));printRefreshCommentsShortcut();
+  if(!button||button.textContent!=='Åbn lærerkommentarer (3 af 3)')return false;
+  printSaveComments(spellingKey,new Map());printRefreshCommentsShortcut();if(button)return false;
+  printSaveComments(readingKey,new Map());speedMode=true;printRefreshCommentsShortcut();
+  if(!button||!button.textContent.includes('2 af 3'))return false;
   page='students';printRefreshCommentsShortcut();if(button)return false;
   page='overview';printRefreshCommentsShortcut();if(!button)return false;
   selectedSession='p7';printSaveComments(printCommentKey('speed','p7',printTestsFor('speed','p7','year')),new Map());printRefreshCommentsShortcut();if(button)return false;
   selectedSession='p8';printRefreshCommentsShortcut();if(!button)return false;
   printSaveComments(key,new Map());printRefreshCommentsShortcut();return !button;
- }finally{document.querySelector=prior.query;document.createElement=prior.create;page=prior.page;selectedSession=prior.session}
+ }finally{document.querySelector=prior.query;document.createElement=prior.create;page=prior.page;selectedSession=prior.session;speedMode=prior.speedMode;activeKind=prior.activeKind}
 })()`);
 test('Resume one saved test directly; choose between several saved test contexts',String.raw`(()=>{
- const prior={open:printOpen,modal,query:document.querySelector};let selected,dialog,choice={value:'0'};
+ const prior={open:printOpen,modal,query:document.querySelector,speedMode};let selected,dialog,choice={value:'0'};
  printOpen=(fromStudent,draft)=>{selected={fromStudent,draft}};
  modal=(title,html,save,label)=>{dialog={title,html,save,label}};
  document.querySelector=()=>choice;
- const key=printCommentKey('speed','p8',printTestsFor('speed','p8','year')),other=printCommentKey('reading','p8',printTestsFor('reading','p8','year'));
+ speedMode=true;const key=printCommentKey('speed','p8',printTestsFor('speed','p8','year')),multi=printCommentKey('speed','p8',printTestsFor('speed','p8','history')),other=printCommentKey('reading','p8',printTestsFor('reading','p8','year'));
  try{
   printSaveComments(key,new Map([['a8','First']]));printResumeComments();
   if(selected?.draft.key!==key||selected.fromStudent||dialog)return false;
   printSaveComments(other,new Map([['b8','Second']]));selected=null;printResumeComments();
-  if(selected||!dialog.html.includes('Vintertekst')||!dialog.html.includes('Læsning')||!dialog.html.includes('1 af 3 elever med kommentar'))return false;
-  choice.value=String(printCommentDrafts('p8',students()).findIndex(d=>d.key===other));dialog.save();
-  return selected?.draft.key===other&&!selected.fromStudent;
- }finally{printSaveComments(key,new Map());printSaveComments(other,new Map());printOpen=prior.open;modal=prior.modal;document.querySelector=prior.query}
+  if(selected?.draft.key!==key||dialog)return false;
+  printSaveComments(multi,new Map([['b8','Multi test']]));selected=null;printResumeComments();
+  if(selected||!dialog.html.includes('Vintertekst')||!dialog.html.includes('Efterårstekst')||dialog.html.includes('Læsning')||!dialog.html.includes('1 af 3 elever med kommentar'))return false;
+  choice.value=String(printCommentDrafts('p8',students()).findIndex(d=>d.key===multi));dialog.save();
+  return selected?.draft.key===multi&&!selected.fromStudent;
+ }finally{printSaveComments(key,new Map());printSaveComments(other,new Map());printSaveComments(multi,new Map());speedMode=prior.speedMode;printOpen=prior.open;modal=prior.modal;document.querySelector=prior.query}
 })()`);
 test('Resume original exact chosen tests even after new test added, with comments and ordinary print still working',String.raw`(()=>{
  const prior={modal,editor:printCommentEditor,query:document.querySelector,page,speedMode};const nodes=new Map();
