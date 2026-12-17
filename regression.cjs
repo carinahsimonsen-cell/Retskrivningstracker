@@ -37,7 +37,7 @@ test('Print fixture with promoted pupils and unrelated class',String.raw`(()=>{
  selectedSession='p8';return printTestsFor('speed','p8','history').map(t=>t.id).join(',')==='s7,s8'&&printTestsFor('speed','p8','year').map(t=>t.id).join(',')==='s8'
 })()`);
 test('Print each pupil begins a new report; no names of peers or hidden median',String.raw`(()=>{
- const p=printPrefs('speed'),ts=printTestsFor('speed','p8','year'),ss=students(),h=printDocument('speed',ss,ts,p),a=printReport('speed',ss[0],ts,p);
+ const p=printPrefs('speed'),ts=printTestsFor('speed','p8','year'),ss=students();p.notes=5;const h=printDocument('speed',ss,ts,p),a=printReport('speed',ss[0],ts,p);
  return (h.match(/<article class="report">/g)||[]).length===3&&(h.match(/<div class="note-line">/g)||[]).length===15&&!a.includes('Buster')&&!a.includes('Klassens median')&&a.includes('288 ord/min.')&&a.includes('4:48–5:20')&&h.includes('break-before:page');
 })()`);
 test('Print partial and zero speed values correctly',String.raw`(()=>{
@@ -68,7 +68,7 @@ test('Print preferences are independent of data and other test types',String.raw
  const memory={};localStorage.getItem=k=>memory[k]||null;localStorage.setItem=(k,v)=>memory[k]=v;
  const before=JSON.stringify(db),a=printPrefs('speed');a.fields.median=true;a.notes=8;printSavePrefs('speed',a);
  const b=printPrefs('reading');b.fields.grade=false;b.notes=0;printSavePrefs('reading',b);
- return printPrefs('speed').fields.median&&printPrefs('speed').notes===8&&!printPrefs('reading').fields.grade&&printPrefs('reading').notes===0&&printPrefs('spelling').notes===5&&Object.keys(memory).join(',')===PRINT_PREF_KEY&&before===JSON.stringify(db);
+ return printPrefs('speed').fields.median&&printPrefs('speed').notes===8&&!printPrefs('reading').fields.grade&&printPrefs('reading').notes===0&&printPrefs('spelling').notes===0&&Object.keys(memory).join(',')===PRINT_PREF_KEY&&before===JSON.stringify(db);
 })()`);
 test('Print historical pupil without matching class is not assigned another pupil',String.raw`(()=>{
  const h=printReport('speed',students()[1],printTestsFor('speed','p8','history').slice(0,1),printPrefs('speed'));
@@ -119,5 +119,79 @@ test('Reading speed teacher overviews distinguish estimate from measured reading
 test('Unchanged adjusted speed formula with wrong answers and different test sizes',String.raw`(()=>{
  const a=speedCalc({words:1100,questions:10},{seconds:300,correct:9}),b=speedCalc({words:1100,questions:5},{seconds:300,correct:4});
  return a.w===220&&a.f===90&&a.j===198&&b.w===220&&b.f===80&&b.j===176;
+})()`);
+test('Print comment draft keys depend on class, kind and exact test set, not selection/order',String.raw`(()=>{
+ const t=printTestsFor('speed','p8','history'),a=printCommentKey('speed','p8',t);
+ return !!a&&a===printCommentKey('speed','p8',[...t].reverse())&&a!==printCommentKey('speed','p8',t.slice(0,1))&&a!==printCommentKey('reading','p8',t)&&a!==printCommentKey('speed','p7',t)&&!printCommentKey('speed','p8',[]);
+})()`);
+test('Print comment defaults, separate local draft storage and safe clearing',String.raw`(()=>{
+ const memory={};localStorage.getItem=k=>memory[k]||null;localStorage.setItem=(k,v)=>memory[k]=v;localStorage.removeItem=k=>delete memory[k];
+ const before=JSON.stringify(db),t=printTestsFor('speed','p8','year'),key=printCommentKey('speed','p8',t),other=printCommentKey('reading','p8',printTestsFor('reading','p8','year')),c=printLoadComments(key);
+ printSetComment(c,'a8','Flot læst!');printSetComment(c,'b8','  ');
+ if(!printSaveComments(key,c)||printLoadComments(key).get('a8')!=='Flot læst!'||printLoadComments(other).size||c.has('b8'))return false;
+ const a=printPrefs('speed');if(!a.written)return false;a.written=false;printSavePrefs('speed',a);
+ printSetComment(c,'a8','');if(!printSaveComments(key,c)||printLoadComments(key).size)return false;
+ return !printPrefs('speed').written&&printPrefs('reading').written&&before===JSON.stringify(db);
+})()`);
+test('Print comments are escaped and appear only on the correct pupil report',String.raw`(()=>{
+ const p=printPrefs('speed');p.written=true;p.notes=3;const c=new Map([['a8','Godt arbejde!\nLæs <mere> & fortsæt.'],['b8','Fokus på forståelsen.'],['other8','HEMMELIG']]),ss=students(),t=printTestsFor('speed','p8','year'),h=printDocument('speed',ss,t,p,c),a=printReport('speed',ss[0],t,p,c.get(ss[0].id));
+ return h.includes('Godt arbejde!\nLæs &lt;mere&gt; &amp; fortsæt.')&&h.includes('Fokus på forståelsen.')&&!h.includes('HEMMELIG')&&!a.includes('Fokus på forståelsen.')&&(a.match(/class="note-line"/g)||[]).length===3&&(a.match(/Min lærers kommentar/g)||[]).length===1;
+})()`);
+test('Print typed comments and handwritten lines are independent choices across all test types',String.raw`(()=>{
+ const ss=students();
+ return ['speed','reading','spelling'].every(k=>{
+  const p=printPrefs(k),t=printTestsFor(k,'p8','year');p.written=true;p.notes=0;
+  const typed=printReport(k,ss[0],t,p,'Min feedback');p.written=false;p.notes=3;
+  const hand=printReport(k,ss[0],t,p,'Min feedback');p.notes=0;
+  const neither=printReport(k,ss[0],t,p,'Min feedback');
+  return typed.includes('class="teacher-comment">Min feedback')&&!typed.includes('class="note-line"')&&!hand.includes('Min feedback')&&(hand.match(/class="note-line"/g)||[]).length===3&&!neither.includes('Min lærers kommentar');
+ });
+})()`);
+test('Print comment bank reuses prior tests and linked years, without automatically assigning feedback',String.raw`(()=>{
+ const memory={};localStorage.getItem=k=>memory[k]||null;localStorage.setItem=(k,v)=>memory[k]=v;localStorage.removeItem=k=>delete memory[k];localStorage.key=i=>Object.keys(memory)[i];Object.defineProperty(localStorage,'length',{get:()=>Object.keys(memory).length,configurable:true});
+ const t=printTestsFor('speed','p8','year'),key=printCommentKey('speed','p8',t),current=new Map([['a8','Flot læst!']]);
+ printSaveComments(key,current);
+ printSaveComments(printCommentKey('reading','p8',printTestsFor('reading','p8','year')),new Map([['b8','Fokus på forståelsen.'],['c8','Flot læst!']]));
+ printSaveComments(printCommentKey('speed','p7',printTestsFor('speed','p7','year')),new Map([['a7','Øv læsetempoet.']]));
+ printSaveComments(printCommentKey('speed','other',printTestsFor('speed','other','year')),new Map([['other8','HEMMELIG']]));
+ const a=printReusableComments(current,'p8',key);
+ return a.current.join('|')==='Flot læst!'&&a.earlier.includes('Fokus på forståelsen.')&&a.earlier.includes('Øv læsetempoet.')&&!a.earlier.includes('HEMMELIG')&&!a.earlier.includes('Flot læst!')&&current.size===1&&!current.has('b8');
+})()`);
+test('Print comment result summaries use correct pupils and preserve partial and zero speed values',String.raw`(()=>{
+ const ss=students(),t=printTestsFor('speed','p8','year'),a=printCommentResults('speed',ss[0],t),b=printCommentResults('speed',ss[1],t),c=printCommentResults('speed',ss[2],t);
+ const hist=printCommentResults('speed',ss[0],printTestsFor('speed','p8','history'));
+ return a.includes('288 ord/min.')&&a.includes('100 % · 10/10')&&a.includes('225–250 ord/min.')&&b.includes('Mangler svar')&&!b.includes('288 ord/min.')&&c.includes('Mangler tid')&&c.includes('0 % · 0/10')&&hist.includes('Efterårstekst')&&hist.includes('200–225 ord/min.')&&!hist.includes('Hemmelig');
+})()`);
+test('Print comment result summaries include ordinary test details and absence',String.raw`(()=>{
+ const ss=students(),r=printTestsFor('reading','p8','year'),s=printTestsFor('spelling','p8','year');
+ const a=printCommentResults('reading',ss[0],r),b=printCommentResults('reading',ss[1],r),c=printCommentResults('reading',ss[2],r),d=printCommentResults('spelling',ss[0],s);
+ return a.includes('17/20')&&a.includes('Tekst 1 – Tekst om skoven')&&a.includes('8/10')&&b.includes('Fraværende')&&c.includes('Ikke registreret')&&d.includes('Komma')&&d.includes('Ikke fastsat');
+})()`);
+test('Print blank comments do not create an empty heading or lines by default',String.raw`(()=>{
+ const t=printTestsFor('speed','p8','year'),p=printPrefs('speed'),ss=students();p.written=true;p.notes=0;
+ const a=printReport('speed',ss[0],t,p,'   \n '),b=printReport('speed',ss[1],t,p,'');
+ return [a,b].every(h=>!h.includes('Min lærers kommentar')&&!h.includes('class="teacher-comment"')&&!h.includes('class="note-line"'));
+})()`);
+test('Print comment editor: per pupil results, reuse across tests, individual edit and preview',String.raw`(()=>{
+ const prior={create:document.createElement,body:document.body,active:document.activeElement,query:document.querySelector,confirmFn:confirm};
+ const ids=new Map(),node=()=>({value:'',checked:false,disabled:false,style:{},focus(){},click(){this.onclick?.()},setAttribute(){},addEventListener(){}}),selectors=Array.from({length:3},node),inputs=Array.from({length:3},node),panel=node();
+ panel.querySelector=s=>{if(!ids.has(s))ids.set(s,node());return ids.get(s)};
+ panel.querySelectorAll=s=>s==='[data-comment-reuse]'?selectors:inputs;panel.remove=()=>{panel.removed=true};
+ document.createElement=()=>panel;document.body={appendChild(){}};document.activeElement=node();document.querySelector=()=>null;
+ try{
+  const c=new Map(),ss=students(),first=ss[0].id,second=ss[1].id,third=ss[2].id,t=printTestsFor('speed','p8','year'),key=printCommentKey('speed','p8',t);let writes=0,preview=0;
+  printCommentEditor(ss,c,'8.B · test',()=>{writes++;return true},()=>preview++,true,{kind:'speed',tests:t,sessionId:'p8',currentKey:key});
+  if(!panel.innerHTML.includes('288 ord/min.')||!panel.innerHTML.includes('Mangler svar')||panel.innerHTML.includes('commentShared'))return false;
+  inputs[0].value='Ny kommentar';inputs[0].oninput();if(c.get(first)!=='Ny kommentar'||writes!==1||!selectors[1].innerHTML.includes('Ny kommentar'))return false;
+  selectors[1].value='0';selectors[1].onchange();
+  if(c.get(second)!=='Ny kommentar'||inputs[1].value!=='Ny kommentar'||c.has(third))return false;
+  let reused=printReusableComments(c,'p8',key),all=[...reused.current,...reused.earlier],index=all.indexOf('Fokus på forståelsen.');
+  if(index<0)return false;
+  selectors[2].value=String(index);selectors[2].onchange();
+  if(c.get(third)!=='Fokus på forståelsen.'||c.get(first)!=='Ny kommentar')return false;
+  inputs[2].value=' ';inputs[2].oninput();if(c.has(third))return false;
+  selectors[1].value=String(index);confirm=()=>false;selectors[1].onchange();if(c.get(second)!=='Ny kommentar')return false;
+  panel.querySelector('#commentPreview').click();return preview===1&&panel.removed&&writes===4;
+ }finally{document.createElement=prior.create;document.body=prior.body;document.activeElement=prior.active;document.querySelector=prior.query;confirm=prior.confirmFn}
 })()`);
 console.log(count+' tests');

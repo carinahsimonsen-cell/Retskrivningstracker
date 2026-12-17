@@ -1572,7 +1572,7 @@ function printFields(kind){
 function printPrefs(kind){
  let saved={};try{saved=JSON.parse(localStorage.getItem(PRINT_PREF_KEY)||'{}')?.[kind]||{}}catch{}
  const fields=Object.fromEntries(printFields(kind).map(([k])=>[k,typeof saved.fields?.[k]==='boolean'?saved.fields[k]:k==='expectedTime'&&typeof saved.fields?.goal==='boolean'?saved.fields.goal:!['median','development'].includes(k)]));
- return {fields,notes:[0,3,5,8].includes(saved.notes)?saved.notes:5};
+ return {fields,notes:[0,3,5,8].includes(saved.notes)?saved.notes:0,written:saved.written!==false};
 }
 function printSavePrefs(kind,prefs){
  try{const old=JSON.parse(localStorage.getItem(PRINT_PREF_KEY)||'{}')||{};localStorage.setItem(PRINT_PREF_KEY,JSON.stringify({...old,[kind]:prefs}))}catch{}
@@ -1674,13 +1674,15 @@ function printDevelopment(kind,entries,f){
  }).filter(Boolean);
  return rows.length?'<section class="development"><h2>Din udvikling</h2><p>Fra dit første til dit seneste registrerede resultat blandt de valgte prøver.</p>'+rows.join('')+'</section>':'';
 }
-function printReport(kind,student,tests,prefs){
+function printReport(kind,student,tests,prefs,comment=''){
  const f=prefs.fields,chain=printStudentChain(student),s=db.sessions.find(x=>x.id===student.sessionId);
  const entries=tests.map((t,i)=>({t,index:i+1,sid:chain.get(t.sessionId),r:printRecord(kind,t,chain.get(t.sessionId))})).filter(e=>e.sid||tests.length===1);
  const title=kind==='speed'?'Mine læsehastighedsresultater':kind==='reading'?'Mine læseresultater':'Mine retskrivningsresultater';
  const body=entries.map(({t,r,sid,index})=>'<section class="test">'+printTitle(kind,t,r,f,index)+(sid?(kind==='speed'?printSpeedResult(t,r,f):printRegularResult(kind,t,r,f)):'<p class="status">Du var ikke tilknyttet klassen ved denne prøve.</p>')+'</section>').join('');
  const learningNote=kind==='speed'?'<div class="speed-learning-note"><strong>Husk:</strong> Justeret læsehastighed er et vejledende skøn, der tager højde for din læseforståelse. Din reelle og justerede læsehastighed skal helst være nogenlunde ens.</div>':'';
- const notes=prefs.notes?'<section class="notes"><h2>Min lærers kommentar</h2>'+Array.from({length:prefs.notes},()=>'<div class="note-line"></div>').join('')+'</section>':'';
+ const typed=prefs.written!==false?String(comment??'').trim():'';
+ const noteLines=prefs.notes?'<div class="note-lines">'+Array.from({length:prefs.notes},()=>'<div class="note-line"></div>').join('')+'</div>':'';
+ const notes=typed||noteLines?'<section class="notes"><h2>Min lærers kommentar</h2>'+(typed?'<div class="teacher-comment">'+esc(typed)+'</div>':'')+noteLines+'</section>':'';
  return '<article class="report"><header class="report-header"><h1>'+title+'</h1>'+(f.identity?'<div class="student-name">'+esc(student.name)+'</div><div class="student-class">'+esc([s?.name,s?.year].filter(Boolean).join(' · '))+'</div>':'')+'</header>'+(body||'<p class="status">Ingen prøver i den valgte periode.</p>')+(f.development?printDevelopment(kind,entries,f):'')+learningNote+notes+'</article>';
 }
 const PRINT_CSS=`
@@ -1700,11 +1702,11 @@ h2{font-size:13pt;margin:0 0 1.5mm;line-height:1.2;color:#244e67}h3{font-size:11
 .explanation{font-size:9pt;color:#425568;border-left:2px solid #aebfc9;padding-left:2.5mm;margin:2.5mm 0 0;break-inside:avoid}.explanation p{margin:1mm 0}
 .status{color:#536578;font-weight:700;margin:2mm 0}.categories{width:100%;border-collapse:collapse;font-size:9.5pt}.categories th{text-align:left;color:#536578;font-size:9pt;font-weight:600}.categories th,.categories td{padding:1.5mm 1mm;border-bottom:1px solid #d6dfe6;vertical-align:middle}.categories .numeric{text-align:right;white-space:nowrap}.category-bar{width:24%}.categories tr{break-inside:avoid}.categories thead{display:table-header-group}
 .development{margin:3mm 0 4mm;break-inside:avoid}.development p{margin:0 0 2mm;font-size:9pt;color:#536578}.development-row{display:flex;justify-content:space-between;gap:3mm;border-bottom:1px solid #d6dfe6;padding:1.5mm 0;flex-wrap:wrap;font-size:9.5pt}
-.notes{margin-top:5mm;break-inside:avoid}.note-line{height:8mm;border-bottom:1px solid #a9b5b9}
+.notes{margin-top:5mm}.notes h2{break-after:avoid}.teacher-comment{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:2mm 0 3mm;color:#17283b}.note-lines{break-inside:avoid}.note-line{height:8mm;border-bottom:1px solid #a9b5b9}
 @media print{html,body{background:#fff;margin:0;padding:0}.report{max-width:none;margin:0;padding:0;min-height:0;box-shadow:none;break-before:page}.report:first-child{break-before:auto}.test-heading,h3{break-after:avoid}h1,h2,h3{break-after:avoid}.note-line{break-inside:avoid}}
 @media screen and (max-width:600px){.report{padding:16px 12px;margin:6px;min-height:0}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:19pt}.student-name{font-size:15pt}}
 `;
-function printDocument(kind,roster,tests,prefs){return '<!doctype html><html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Elevresultater</title><style>'+PRINT_CSS+'</style></head><body>'+roster.map(s=>printReport(kind,s,tests,prefs)).join('')+'</body></html>'}
+function printDocument(kind,roster,tests,prefs,comments=new Map()){return '<!doctype html><html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Elevresultater</title><style>'+PRINT_CSS+'</style></head><body>'+roster.map(s=>printReport(kind,s,tests,prefs,comments.get(s.id)||'')).join('')+'</body></html>'}
 function printPreview(html,count){
  const old=$('#printPreview');if(old)old.remove();
  const panel=document.createElement('div');panel.id='printPreview';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','Forhåndsvisning af elevresultater');panel.style.cssText='position:fixed;inset:0;z-index:40;background:#e8ecf1;display:flex;flex-direction:column';
@@ -1718,10 +1720,158 @@ function printPreview(html,count){
  button.onclick=()=>{if(!iframe.contentWindow)return;iframe.contentWindow.focus();iframe.contentWindow.print()};
  panel.addEventListener('keydown',e=>{if(e.key==='Escape')close()});panel.querySelector('#printBack').focus();
 }
+// Kladder er lokale og knyttet til klasse, prøvetype og præcis de valgte prøver.
+const PRINT_COMMENT_PREFIX='proevetracker_print_comments_v1:';
+function printCommentKey(kind,sessionId,tests){
+ if(!tests.length)return '';
+ return PRINT_COMMENT_PREFIX+JSON.stringify([sessionId,kind,tests.map(t=>t.id).sort()]);
+}
+function printLoadComments(key){
+ if(!key)return new Map();
+ try{
+  const v=JSON.parse(localStorage.getItem(key)||'{}');
+  return new Map(Object.entries(v||{}).filter(([,text])=>typeof text==='string'&&text.trim()));
+ }catch{return new Map()}
+}
+function printSaveComments(key,comments){
+ if(!key)return false;
+ try{
+  if(comments.size)localStorage.setItem(key,JSON.stringify(Object.fromEntries(comments)));
+  else localStorage.removeItem(key);
+  return true;
+ }catch{return false}
+}
+function printSetComment(comments,id,value){
+ const text=String(value??'');
+ if(text.trim())comments.set(id,text);else comments.delete(id);
+}
+// Genbrug teksten fra andre prøvekladder, men flyt aldrig elevens kommentar automatisk.
+function printReusableComments(comments,sessionId,currentKey){
+ const seen=new Set(),current=[],earlier=[];
+ const add=(list,value)=>{const text=typeof value==='string'?value.trim():'';if(text&&!seen.has(text)){seen.add(text);list.push(text)}};
+ for(const value of comments.values())add(current,value);
+ const allowed=new Set(printSessionChain(sessionId).map(s=>s.id));
+ try{
+  for(let i=0;i<localStorage.length;i++){
+   const key=localStorage.key(i);
+   if(!key||key===currentKey||!key.startsWith(PRINT_COMMENT_PREFIX))continue;
+   let context;try{context=JSON.parse(key.slice(PRINT_COMMENT_PREFIX.length))}catch{continue}
+   if(!Array.isArray(context)||!allowed.has(context[0])||!Object.hasOwn(PRINT_KINDS,context[1])||!Array.isArray(context[2]))continue;
+   for(const value of printLoadComments(key).values())add(earlier,value);
+  }
+ }catch{}
+ return {current,earlier};
+}
+function printCommentResults(kind,student,tests){
+ const chain=printStudentChain(student);
+ const entries=tests.map(t=>({t,sid:chain.get(t.sessionId)})).filter(e=>e.sid||tests.length===1);
+ const stat=(label,value)=>'<div style="min-width:0"><span class="hint" style="display:block;font-size:12px">'+esc(label)+'</span><strong style="font-size:15px;overflow-wrap:anywhere">'+esc(value)+'</strong></div>';
+ const summary=metrics=>'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr));gap:7px 12px;margin:6px 0">'+metrics.join('')+'</div>';
+ return entries.map(({t,sid})=>{
+  const r=printRecord(kind,t,sid),sessionName=db.sessions.find(s=>s.id===t.sessionId)?.name||'',date=kind==='speed'?t.date:r?.takenDate||effectiveTestDate(t);
+  const title='<div style="font-size:13px;font-weight:650;overflow-wrap:anywhere">'+esc(t.name||'Prøve')+'</div><div class="hint" style="font-size:12px">'+esc([dkDate(date),sessionName].filter(Boolean).join(' · '))+'</div>';
+  let result='';
+  if(!sid)result='<div class="hint">Ikke tilknyttet klassen ved prøven.</div>';
+  else if(kind==='speed'){
+   const c=speedCalc(t,r),status=speedStatus(t,r);
+   if(c){
+    const g=speedGoal(t),ref=speedTextReference(t);
+    result=summary([stat('Reel hastighed',printNumber(c.w,' ord/min.')),stat('Justeret (ca.)',printNumber(c.j,' ord/min.')),stat('Læseforståelse',Number.isFinite(c.f)?pct(c.f)+' · '+r.correct+'/'+t.questions:'Ikke registreret'),stat('Læsetid',printDuration(r.seconds))]);
+    if(g)result+='<div class="hint" style="font-size:12px">Mål: '+esc(g[1]?fmt(g[0])+'–'+fmt(g[1])+' ord/min.':'Mindst '+fmt(g[0])+' ord/min.')+(ref?' · Forventet tid: '+esc(speedReferenceLabel(ref)):'')+'</div>';
+   }
+   if(status!=='Gennemført')result+='<div class="hint">'+esc(status)+'</div>';
+  }else{
+   const c=r?computed(r):null;
+   if(c){
+    const d=timeDetailsForResult(r,t);
+    result=summary([stat('Samlet resultat',fmt(c.correct)+'/'+fmt(c.max)+' · '+pct(c.percent)),stat('Karakter',c.grade??'Ikke fastsat'),stat('Tidsforbrug',d?.valid?formatSeconds(d.spent)+' min:sek':'Ikke registreret')]);
+    const categories=(t.categories||[]).filter(cat=>Number(cat.max)>0).map(cat=>{
+     const i=t.categories.indexOf(cat),readingTitle=kind==='reading'?readingDisplayTitle(t,i,r):'';
+     const label=kind==='reading'?'Tekst '+(i+1)+(readingTitle?' – '+readingTitle:''):cat.name;
+     const e=r.errors?.[cat.id],valid=e!==undefined&&e!==null&&e!==''&&Number.isFinite(Number(e));
+     return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;align-items:flex-start"><span style="overflow-wrap:anywhere">'+esc(label)+'</span><b style="white-space:nowrap">'+esc(valid?fmt(Number(cat.max)-Number(e))+'/'+fmt(cat.max):'–')+'</b></div>';
+    }).join('');
+    if(categories)result+='<details style="margin-top:5px"><summary class="hint" style="cursor:pointer;font-size:12px">'+(kind==='reading'?'Vis resultater pr. tekst':'Vis resultater pr. opgavetype')+'</summary><div style="display:grid;gap:4px;padding-top:5px">'+categories+'</div></details>';
+   }else result='<div class="hint">'+esc(r?.status?statusLabel(r.status):'Ikke registreret')+'</div>';
+  }
+  return '<div style="padding:8px 0;border-bottom:1px solid var(--line);min-width:0">'+title+result+'</div>';
+ }).join('')||'<p class="hint">Ingen prøver i valget.</p>';
+}
+function printCommentEditor(roster,comments,contextLabel,onChange,onPreview,initialSaveOK=true,options={}){
+ const old=$('#printCommentEditor');if(old)old.remove();
+ const panel=document.createElement('div');panel.id='printCommentEditor';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','Skriv lærerkommentarer');
+ panel.style.cssText='position:fixed;inset:0;z-index:35;display:grid;place-items:center;padding:12px;background:#13213a90;overflow:auto';
+ const beforeFocus=document.activeElement,containsComment=s=>!!comments.get(s.id)?.trim();
+ panel.innerHTML=`
+ <section class="card" style="width:min(100%,1180px);max-height:94vh;padding:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 100px #09142d50">
+  <header style="padding:18px 22px 12px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;flex:none;border-bottom:1px solid var(--line);background:white">
+   <div><h2>Skriv lærerkommentarer</h2><p class="hint" style="margin:3px 0 0">${esc(contextLabel)} · <span id="writtenCommentCount"></span></p></div>
+   <button type="button" class="btn small outline" id="commentBack">Tilbage til valg</button>
+  </header>
+  <div id="commentRows" style="padding:16px 22px;display:grid;gap:12px;align-content:start;flex:1;min-height:0;overflow:auto">
+   ${roster.map((s,i)=>`<section style="border:1px solid var(--line);border-radius:11px;padding:13px 15px;display:grid;gap:8px;min-width:0">
+    <strong style="font-size:16px">${esc(s.name)}</strong>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:18px;align-items:start">
+      <div style="min-width:0;background:#f8fafc;padding:0 10px 4px;border-radius:8px">${printCommentResults(options.kind||'speed',s,options.tests||[])}</div>
+      <div style="min-width:0;display:grid;gap:8px">
+       <div class="field"><label for="comment-reuse-${i}">Genbrug en kommentar</label><select id="comment-reuse-${i}" data-comment-reuse="${i}" aria-label="Genbrug en kommentar til ${esc(s.name)}"><option value="">Vælg en tidligere kommentar</option></select></div>
+       <div class="field"><label for="comment-text-${i}">Lærerkommentar</label><textarea id="comment-text-${i}" rows="3" data-comment-text="${i}" aria-label="Lærerkommentar til ${esc(s.name)}" placeholder="Skriv en kommentar..." style="width:100%;resize:vertical;min-height:68px">${esc(comments.get(s.id)||'')}</textarea></div>
+      </div>
+    </div>
+   </section>`).join('')}
+  </div>
+  <footer style="flex:none;background:white;border-top:1px solid var(--line);padding:12px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+   <div id="commentSaveStatus" class="hint" aria-live="polite"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn outline" id="commentClearAll">Ryd kommentarer for disse elever</button><button type="button" class="btn" id="commentPreview">Forhåndsvis udskrift</button></div>
+  </footer>
+ </section>`;
+ document.body.appendChild(panel);
+ const get=id=>panel.querySelector('#'+id),selectors=[...panel.querySelectorAll('[data-comment-reuse]')],inputs=[...panel.querySelectorAll('[data-comment-text]')];
+ let reusable=[],saveOK=initialSaveOK;
+ function updateCounts(){
+  get('writtenCommentCount').textContent=roster.filter(containsComment).length+' af '+roster.length+' med kommentar';
+  get('commentClearAll').disabled=!roster.some(containsComment);
+ }
+ function updateReuse(){
+  const {current,earlier}=printReusableComments(comments,options.sessionId||selectedSession,options.currentKey||'');
+  reusable=[...current,...earlier];
+  const htmlOption=(v,i)=>'<option value="'+i+'">'+esc(v.replace(/\s+/g,' ').slice(0,120)+(v.length>120?'…':''))+'</option>';
+  const html='<option value="">Vælg en tidligere kommentar</option>'+(current.length?'<optgroup label="Valgte prøver">'+current.map(htmlOption).join('')+'</optgroup>':'')+(earlier.length?'<optgroup label="Tidligere prøver">'+earlier.map((v,i)=>htmlOption(v,i+current.length)).join('')+'</optgroup>':'');
+  selectors.forEach(sel=>{sel.innerHTML=html;sel.disabled=!reusable.length;sel.value=''});
+ }
+ function status(){
+  get('commentSaveStatus').textContent=saveOK?'Kladder gemmes lokalt for de valgte prøver.':'Kladder kunne ikke gemmes lokalt. De er stadig med i denne udskrift.';
+ }
+ function changed(){saveOK=onChange(comments)!==false;updateCounts();updateReuse();status()}
+ function close(){panel.remove();beforeFocus?.focus()}
+ get('commentBack').onclick=close;
+ get('commentPreview').onclick=()=>{close();onPreview()};
+ inputs.forEach((input,i)=>input.oninput=()=>{printSetComment(comments,roster[i].id,input.value);changed()});
+ selectors.forEach((sel,i)=>sel.onchange=()=>{
+  if(sel.value==='')return;
+  const text=reusable[Number(sel.value)];sel.value='';
+  if(!text)return;
+  const id=roster[i].id,oldText=(comments.get(id)||'').trim();
+  if(oldText&&oldText!==text&&!confirm('Erstat den eksisterende kommentar til '+roster[i].name+'?'))return;
+  inputs[i].value=text;printSetComment(comments,id,text);changed();inputs[i].focus();
+ });
+ get('commentClearAll').onclick=()=>{
+  if(!roster.some(containsComment)||!confirm('Ryd de skrevne kommentarer for de viste elever?'))return;
+  roster.forEach((s,i)=>{comments.delete(s.id);inputs[i].value=''});changed();
+ };
+ panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close()}});
+ updateCounts();updateReuse();status();inputs[0]?.focus();
+}
+
 function printOpen(fromStudent=false){
  const roster=students();if(!roster.length)return;
  let kind=speedMode?'speed':activeKind,scope='single',initial=speedMode?speedStudent:selectedStudent,active=printPrefs(kind),chosen=new Set(fromStudent?[roster.find(s=>s.id===initial)?.id||roster[0].id]:roster.map(s=>s.id));
- let tid='',currentTests=[];
+ let tid='',currentTests=[],commentCache=new Map(),commentSaveState=new Map();
+ const pickedTests=()=>scope==='single'?currentTests.filter(t=>t.id===tid):currentTests;
+ function getDraft(){
+  const key=printCommentKey(kind,selectedSession,pickedTests());
+  if(!commentCache.has(key))commentCache.set(key,printLoadComments(key));
+  return {key,comments:commentCache.get(key)};
+ }
  const checkbox=(id,label,on)=>'<label style="display:flex;align-items:center;gap:9px;cursor:pointer;margin:0;font-weight:500;line-height:1.3"><input type="checkbox" '+id+' '+(on?'checked':'')+' style="width:17px;height:17px;flex:none;margin:0">'+esc(label)+'</label>';
  modal('Print elevresultater – '+esc(session()?.name||''),`
  <p class="hint">Vælg elever, prøver og indhold. Udskriften viser kun den enkelte elevs resultater.</p>
@@ -1729,13 +1879,13 @@ function printOpen(fromStudent=false){
  <div class="field" id="printTestField" style="margin-top:12px"><label for="printTest">Prøve</label><select id="printTest"></select></div>
  <div style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Elever <span id="printCount" class="hint"></span></strong><div><button type="button" class="btn small outline" id="printAll">Vælg alle</button> <button type="button" class="btn small outline" id="printNone">Fravælg alle</button></div></div><div id="printRoster" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 12px;max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px;padding:10px">${roster.map((s,i)=>checkbox('data-print-student="'+i+'"',s.name,chosen.has(s.id))).join('')}</div></div>
  <div style="margin-top:18px"><strong>Hvad skal med?</strong><div id="printFields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 12px;margin-top:10px"></div></div>
- <div class="field" style="margin-top:18px"><label for="printNotes">Plads til håndskrevet lærerkommentar</label><select id="printNotes"><option value="0">Ingen linjer</option><option value="3">3 linjer</option><option value="5">5 linjer</option><option value="8">8 linjer</option></select></div>
+ <div style="margin-top:18px;border-top:1px solid var(--line);padding-top:14px;display:grid;gap:9px"><strong>Lærerkommentarer</strong><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="btn small outline" id="printWriteComments">Skriv kommentarer</button><span id="printWrittenCount" class="hint"></span></div>${checkbox('id="printWritten"','Medtag skrevne kommentarer',active.written)}<div class="field"><label for="printNotes">Ekstra linjer til håndskrift</label><select id="printNotes"><option value="0">Ingen linjer</option><option value="3">3 linjer</option><option value="5">5 linjer</option><option value="8">8 linjer</option></select></div></div>
  <p class="hint" id="printSummary" style="margin-top:12px" aria-live="polite"></p>`,()=>{
   if(!chosen.size||!currentTests.length)return;
-  const picked=scope==='single'?currentTests.filter(t=>t.id===tid):currentTests;
+  const picked=pickedTests();
   if(!picked.length)return;
   printSavePrefs(kind,active);
-  const html=printDocument(kind,roster.filter(s=>chosen.has(s.id)),picked,active);
+  const html=printDocument(kind,roster.filter(s=>chosen.has(s.id)),picked,active,getDraft().comments);
   printPreview(html,chosen.size);
  },'Forhåndsvis udskrift');
  const wrap=$('#modal');wrap.setAttribute('role','dialog');wrap.setAttribute('aria-modal','true');wrap.setAttribute('aria-label','Print elevresultater');
@@ -1744,11 +1894,14 @@ function printOpen(fromStudent=false){
   const n=scope==='single'?(tid?1:0):currentTests.length;
   $('#printSummary').textContent=chosen.size&&n?chosen.size+' elevark · '+n+' prøve(r) · Hver elev starter på en ny side.':!chosen.size?'Vælg mindst én elev.':'Ingen prøver i den valgte periode.';
   $('#modalSave').disabled=!chosen.size||!n;
+  $('#printWriteComments').disabled=!chosen.size||!n;
+  const {comments}=getDraft(),written=roster.filter(s=>chosen.has(s.id)&&comments.get(s.id)?.trim()).length;
+  $('#printWrittenCount').textContent=written+' af '+chosen.size+' valgte elever med kommentar';
  }
  function fillFields(){
   $('#printFields').innerHTML=printFields(kind).map(([k,label])=>checkbox('data-print-field="'+k+'"',label,active.fields[k])).join('');
   $('#printFields').querySelectorAll('input').forEach(el=>el.onchange=()=>{active.fields[el.dataset.printField]=el.checked});
-  $('#printNotes').value=String(active.notes);
+  $('#printNotes').value=String(active.notes);$('#printWritten').checked=active.written;
  }
  function fillTests(reset=false){
   currentTests=printTestsFor(kind,selectedSession,scope);
@@ -1764,6 +1917,16 @@ function printOpen(fromStudent=false){
  $('#printScope').onchange=e=>{scope=e.target.value;fillTests()};
  $('#printTest').onchange=e=>{tid=e.target.value;summary()};
  $('#printNotes').onchange=e=>{active.notes=Number(e.target.value)};
+ $('#printWritten').onchange=e=>{active.written=e.target.checked};
+ $('#printWriteComments').onclick=()=>{
+  const selected=roster.filter(s=>chosen.has(s.id)),picked=pickedTests(),{key,comments}=getDraft();
+  if(!selected.length||!picked.length)return;
+  const contextLabel=[session()?.name,PRINT_KINDS[kind],picked.length===1?picked[0].name:picked.length+' valgte prøver'].filter(Boolean).join(' · ');
+  active.written=true;$('#printWritten').checked=true;
+  printCommentEditor(selected,comments,contextLabel,updated=>{
+   const ok=printSaveComments(key,updated);commentSaveState.set(key,ok);summary();return ok;
+  },()=>$('#modalSave').click(),commentSaveState.get(key)!==false,{kind,tests:picked,sessionId:selectedSession,currentKey:key});
+ };
  fillFields();fillTests(true);
 }
 const beforeStudentPrintRender=render;
