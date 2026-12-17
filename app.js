@@ -1745,6 +1745,49 @@ function printSetComment(comments,id,value){
  const text=String(value??'');
  if(text.trim())comments.set(id,text);else comments.delete(id);
 }
+// Find gemte kommentarer for den viste klasse, også fra andre prøvetyper.
+function printCommentDrafts(sessionId,roster){
+ const drafts=[],pupilIds=new Set(roster.map(s=>s.id));
+ try{
+  for(let i=0;i<localStorage.length;i++){
+   const key=localStorage.key(i);if(!key?.startsWith(PRINT_COMMENT_PREFIX))continue;
+   let context;try{context=JSON.parse(key.slice(PRINT_COMMENT_PREFIX.length))}catch{continue}
+   if(!Array.isArray(context)||context[0]!==sessionId||!Object.hasOwn(PRINT_KINDS,context[1])||!Array.isArray(context[2])||!context[2].length)continue;
+   const [,kind,ids]=context,tests=printTestsFor(kind,sessionId,'history').filter(t=>ids.includes(t.id));
+   if(tests.length!==ids.length||printCommentKey(kind,sessionId,tests)!==key)continue;
+   const comments=printLoadComments(key),count=[...comments.keys()].filter(id=>pupilIds.has(id)).length;
+   if(count)drafts.push({key,kind,tests,count,total:roster.length});
+  }
+ }catch{}
+ const currentKind=speedMode?'speed':activeKind;
+ return drafts.sort((a,b)=>Number(b.kind===currentKind)-Number(a.kind===currentKind)||printTestDate(b.kind,b.tests.at(-1)).localeCompare(printTestDate(a.kind,a.tests.at(-1)))||a.key.localeCompare(b.key));
+}
+function printDraftLabel(draft){
+ return PRINT_KINDS[draft.kind]+' · '+draft.tests.map(t=>t.name||'Prøve').join(' / ')+' · '+draft.count+' af '+draft.total+' elever med kommentar';
+}
+function printDraftButtonText(drafts){
+ if(!drafts.length)return '';
+ const incomplete=drafts.some(d=>d.count<d.total),label=incomplete?'Fortsæt lærerkommentarer':'Åbn lærerkommentarer';
+ return label+' ('+(drafts.length===1?drafts[0].count+' af '+drafts[0].total:drafts.length+' prøveudvalg')+')';
+}
+function printResumeComments(){
+ const drafts=printCommentDrafts(selectedSession,students());
+ if(!drafts.length){printRefreshCommentsShortcut();return}
+ if(drafts.length===1){printOpen(false,drafts[0]);return}
+ modal('Gemte lærerkommentarer – '+esc(session()?.name||''),`
+  <p class="hint">Vælg de prøver, du vil fortsætte med.</p>
+  <div class="field"><label for="commentDraftChoice">Prøveudvalg</label><select id="commentDraftChoice">${drafts.map((d,i)=>'<option value="'+i+'">'+esc(printDraftLabel(d))+'</option>').join('')}</select></div>
+ `,()=>{const draft=drafts[Number($('#commentDraftChoice').value)];if(draft)printOpen(false,draft)},'Åbn kommentarer');
+}
+function printRefreshCommentsShortcut(){
+ const printButton=$('#studentPrint'),previous=$('#resumeComments');
+ if(page!=='overview'||!session()||!printButton?.parentElement){previous?.remove();return}
+ const drafts=printCommentDrafts(selectedSession,students()),label=printDraftButtonText(drafts);
+ if(!label){previous?.remove();return}
+ const button=previous||document.createElement('button');button.type='button';button.className='btn outline';button.id='resumeComments';button.textContent=label;
+ button.onclick=printResumeComments;
+ if(!previous)printButton.parentElement.insertBefore(button,printButton);
+}
 // Genbrug teksten fra andre prøvekladder, men flyt aldrig elevens kommentar automatisk.
 function printReusableComments(comments,sessionId,currentKey){
  const seen=new Set(),current=[],earlier=[];
@@ -1805,8 +1848,8 @@ function printCommentEditor(roster,comments,contextLabel,onChange,onPreview,init
  panel.innerHTML=`
  <section class="card" style="width:min(100%,1180px);max-height:94vh;padding:0;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 100px #09142d50">
   <header style="padding:18px 22px 12px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;flex:none;border-bottom:1px solid var(--line);background:white">
-   <div><h2>Skriv lærerkommentarer</h2><p class="hint" style="margin:3px 0 0">${esc(contextLabel)} · <span id="writtenCommentCount"></span></p></div>
-   <button type="button" class="btn small outline" id="commentBack">Tilbage til valg</button>
+   <div><h2>Skriv lærerkommentarer</h2><p class="hint" style="margin:3px 0 0">${esc(contextLabel)} · <span id="writtenCommentCount"></span></p><p id="commentSaveStatus" aria-live="polite" style="margin:8px 0 0;font-size:13px;font-weight:600"></p></div>
+   <button type="button" class="btn small outline" id="commentBack">Gem og tilbage til valg</button>
   </header>
   <div id="commentRows" style="padding:16px 22px;display:grid;gap:12px;align-content:start;flex:1;min-height:0;overflow:auto">
    ${roster.map((s,i)=>`<section style="border:1px solid var(--line);border-radius:11px;padding:13px 15px;display:grid;gap:8px;min-width:0">
@@ -1821,7 +1864,7 @@ function printCommentEditor(roster,comments,contextLabel,onChange,onPreview,init
    </section>`).join('')}
   </div>
   <footer style="flex:none;background:white;border-top:1px solid var(--line);padding:12px 22px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-   <div id="commentSaveStatus" class="hint" aria-live="polite"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn outline" id="commentClearAll">Ryd kommentarer for disse elever</button><button type="button" class="btn" id="commentPreview">Forhåndsvis udskrift</button></div>
+   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-left:auto"><button type="button" class="btn outline" id="commentClearAll">Ryd kommentarer for disse elever</button><button type="button" class="btn" id="commentPreview">Forhåndsvis udskrift</button></div>
   </footer>
  </section>`;
  document.body.appendChild(panel);
@@ -1839,11 +1882,16 @@ function printCommentEditor(roster,comments,contextLabel,onChange,onPreview,init
   selectors.forEach(sel=>{sel.innerHTML=html;sel.disabled=!reusable.length;sel.value=''});
  }
  function status(){
-  get('commentSaveStatus').textContent=saveOK?'Kladder gemmes lokalt for de valgte prøver.':'Kladder kunne ikke gemmes lokalt. De er stadig med i denne udskrift.';
+  get('commentSaveStatus').textContent=saveOK?'Kommentarerne gemmes automatisk. Du kan fortsætte senere i samme browser uden at printe.':'Kommentarerne kunne ikke gemmes. Prøv igen med Gem og tilbage til valg.';
  }
  function changed(){saveOK=onChange(comments)!==false;updateCounts();updateReuse();status()}
  function close(){panel.remove();beforeFocus?.focus()}
- get('commentBack').onclick=close;
+ function saveAndBack(){
+  saveOK=onChange(comments)!==false;status();
+  if(!saveOK){alert('Kommentarerne kunne ikke gemmes. Lad vinduet være åbent, og prøv igen.');return}
+  close();
+ }
+ get('commentBack').onclick=saveAndBack;
  get('commentPreview').onclick=()=>{close();onPreview()};
  inputs.forEach((input,i)=>input.oninput=()=>{printSetComment(comments,roster[i].id,input.value);changed()});
  selectors.forEach((sel,i)=>sel.onchange=()=>{
@@ -1858,14 +1906,15 @@ function printCommentEditor(roster,comments,contextLabel,onChange,onPreview,init
   if(!roster.some(containsComment)||!confirm('Ryd de skrevne kommentarer for de viste elever?'))return;
   roster.forEach((s,i)=>{comments.delete(s.id);inputs[i].value=''});changed();
  };
- panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close()}});
+ panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();saveAndBack()}});
  updateCounts();updateReuse();status();inputs[0]?.focus();
 }
 
-function printOpen(fromStudent=false){
+function printOpen(fromStudent=false,resumeDraft=null){
  const roster=students();if(!roster.length)return;
- let kind=speedMode?'speed':activeKind,scope='single',initial=speedMode?speedStudent:selectedStudent,active=printPrefs(kind),chosen=new Set(fromStudent?[roster.find(s=>s.id===initial)?.id||roster[0].id]:roster.map(s=>s.id));
- let tid='',currentTests=[],commentCache=new Map(),commentSaveState=new Map();
+ let kind=resumeDraft?.kind||(speedMode?'speed':activeKind),scope=resumeDraft?.tests.length>1?'saved':'single',initial=speedMode?speedStudent:selectedStudent,active=printPrefs(kind),chosen=new Set(fromStudent?[roster.find(s=>s.id===initial)?.id||roster[0].id]:roster.map(s=>s.id));
+ let tid=resumeDraft?.tests.length===1?resumeDraft.tests[0].id:'',currentTests=[],commentCache=new Map(),commentSaveState=new Map();
+ const resumeIds=new Set(resumeDraft?.tests.map(t=>t.id)||[]);
  const pickedTests=()=>scope==='single'?currentTests.filter(t=>t.id===tid):currentTests;
  function getDraft(){
   const key=printCommentKey(kind,selectedSession,pickedTests());
@@ -1875,7 +1924,7 @@ function printOpen(fromStudent=false){
  const checkbox=(id,label,on)=>'<label style="display:flex;align-items:center;gap:9px;cursor:pointer;margin:0;font-weight:500;line-height:1.3"><input type="checkbox" '+id+' '+(on?'checked':'')+' style="width:17px;height:17px;flex:none;margin:0">'+esc(label)+'</label>';
  modal('Print elevresultater – '+esc(session()?.name||''),`
  <p class="hint">Vælg elever, prøver og indhold. Udskriften viser kun den enkelte elevs resultater.</p>
- <div class="formgrid"><div class="field"><label for="printKind">Prøvetype</label><select id="printKind">${Object.entries(PRINT_KINDS).map(([k,v])=>'<option value="'+k+'" '+(kind===k?'selected':'')+'>'+v+'</option>').join('')}</select></div><div class="field"><label for="printScope">Periode</label><select id="printScope"><option value="single">Én bestemt prøve</option><option value="year">Alle prøver i dette skoleår</option><option value="history">Alle prøver i klassens historik</option></select></div></div>
+ <div class="formgrid"><div class="field"><label for="printKind">Prøvetype</label><select id="printKind">${Object.entries(PRINT_KINDS).map(([k,v])=>'<option value="'+k+'" '+(kind===k?'selected':'')+'>'+v+'</option>').join('')}</select></div><div class="field"><label for="printScope">Periode</label><select id="printScope"><option value="single">Én bestemt prøve</option><option value="year">Alle prøver i dette skoleår</option><option value="history">Alle prøver i klassens historik</option>${resumeDraft?.tests.length>1?'<option value="saved">Gemt prøveudvalg ('+resumeDraft.tests.length+' prøver)</option>':''}</select></div></div>
  <div class="field" id="printTestField" style="margin-top:12px"><label for="printTest">Prøve</label><select id="printTest"></select></div>
  <div style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Elever <span id="printCount" class="hint"></span></strong><div><button type="button" class="btn small outline" id="printAll">Vælg alle</button> <button type="button" class="btn small outline" id="printNone">Fravælg alle</button></div></div><div id="printRoster" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 12px;max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px;padding:10px">${roster.map((s,i)=>checkbox('data-print-student="'+i+'"',s.name,chosen.has(s.id))).join('')}</div></div>
  <div style="margin-top:18px"><strong>Hvad skal med?</strong><div id="printFields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 12px;margin-top:10px"></div></div>
@@ -1905,6 +1954,7 @@ function printOpen(fromStudent=false){
  }
  function fillTests(reset=false){
   currentTests=printTestsFor(kind,selectedSession,scope);
+  if(scope==='saved')currentTests=currentTests.filter(t=>resumeIds.has(t.id));
   if(reset||!currentTests.some(t=>t.id===tid))tid=currentTests.filter(t=>t.sessionId===selectedSession).at(-1)?.id||currentTests.at(-1)?.id||'';
   const sel=$('#printTest');sel.innerHTML=currentTests.length?currentTests.slice().reverse().map(t=>'<option value="'+esc(t.id)+'">'+esc([t.name,dkDate(printTestDate(kind,t)),db.sessions.find(s=>s.id===t.sessionId)?.name].filter(Boolean).join(' · '))+'</option>').join(''):'<option value="">Ingen prøver</option>';sel.value=tid;
   $('#printTestField').style.display=scope==='single'?'':'none';
@@ -1913,7 +1963,7 @@ function printOpen(fromStudent=false){
  wrap.querySelectorAll('[data-print-student]').forEach(el=>el.onchange=()=>{const id=roster[Number(el.dataset.printStudent)].id;if(el.checked)chosen.add(id);else chosen.delete(id);summary()});
  function chooseAll(on){chosen=new Set(on?roster.map(s=>s.id):[]);wrap.querySelectorAll('[data-print-student]').forEach(el=>{el.checked=on});summary()}
  $('#printAll').onclick=()=>chooseAll(true);$('#printNone').onclick=()=>chooseAll(false);
- $('#printKind').onchange=e=>{printSavePrefs(kind,active);kind=e.target.value;active=printPrefs(kind);fillFields();fillTests(true)};
+ $('#printKind').onchange=e=>{printSavePrefs(kind,active);kind=e.target.value;active=printPrefs(kind);if(resumeDraft){scope='single';$('#printScope').value=scope;$('#printScope').querySelector('option[value="saved"]')?.remove();resumeDraft=null}fillFields();fillTests(true)};
  $('#printScope').onchange=e=>{scope=e.target.value;fillTests()};
  $('#printTest').onchange=e=>{tid=e.target.value;summary()};
  $('#printNotes').onchange=e=>{active.notes=Number(e.target.value)};
@@ -1924,10 +1974,11 @@ function printOpen(fromStudent=false){
   const contextLabel=[session()?.name,PRINT_KINDS[kind],picked.length===1?picked[0].name:picked.length+' valgte prøver'].filter(Boolean).join(' · ');
   active.written=true;$('#printWritten').checked=true;
   printCommentEditor(selected,comments,contextLabel,updated=>{
-   const ok=printSaveComments(key,updated);commentSaveState.set(key,ok);summary();return ok;
+   const ok=printSaveComments(key,updated);commentSaveState.set(key,ok);summary();if(ok)printRefreshCommentsShortcut();return ok;
   },()=>$('#modalSave').click(),commentSaveState.get(key)!==false,{kind,tests:picked,sessionId:selectedSession,currentKey:key});
  };
- fillFields();fillTests(true);
+ $('#printScope').value=scope;fillFields();fillTests(!resumeDraft);
+ if(resumeDraft)$('#printWriteComments').click();
 }
 const beforeStudentPrintRender=render;
 render=function(){
@@ -1937,6 +1988,7 @@ render=function(){
  const actions=document.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px';
  [...header.children].slice(1).forEach(el=>actions.appendChild(el));
  const button=document.createElement('button');button.type='button';button.className='btn outline';button.id='studentPrint';button.textContent=page==='students'?'Print elevresultat':'Print elevresultater';button.onclick=()=>printOpen(page==='students');actions.appendChild(button);header.appendChild(actions);
+ printRefreshCommentsShortcut();
 };
 
 render();

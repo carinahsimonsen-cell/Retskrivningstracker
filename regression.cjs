@@ -194,4 +194,105 @@ test('Print comment editor: per pupil results, reuse across tests, individual ed
   panel.querySelector('#commentPreview').click();return preview===1&&panel.removed&&writes===4;
  }finally{document.createElement=prior.create;document.body=prior.body;document.activeElement=prior.active;document.querySelector=prior.query;confirm=prior.confirmFn}
 })()`);
+test('Comment editor clearly autosaves and save-and-back persists drafts without print',String.raw`(()=>{
+ const prior={create:document.createElement,body:document.body,active:document.activeElement,query:document.querySelector,alertFn:alert};
+ const ids=new Map(),node=()=>({value:'',checked:false,disabled:false,style:{},focus(){},click(){this.onclick?.()},setAttribute(){},addEventListener(){}}),selectors=Array.from({length:3},node),inputs=Array.from({length:3},node),panel=node();
+ panel.querySelector=s=>{if(!ids.has(s))ids.set(s,node());return ids.get(s)};
+ panel.querySelectorAll=s=>s==='[data-comment-reuse]'?selectors:inputs;panel.remove=()=>{panel.removed=true};
+ document.createElement=()=>panel;document.body={appendChild(){}};document.activeElement=node();document.querySelector=()=>null;
+ try{
+  const c=new Map(),ss=students(),t=printTestsFor('speed','p8','year'),key=printCommentKey('speed','p8',t);let writes=0,preview=0,fail=false,alerts=0;
+  alert=()=>alerts++;
+  printCommentEditor(ss,c,'8.B · test',comments=>{writes++;return fail?false:printSaveComments(key,comments)},()=>preview++,true,{kind:'speed',tests:t,sessionId:'p8',currentKey:key});
+  const get=id=>panel.querySelector('#'+id);
+  if(!panel.innerHTML.includes('Gem og tilbage til valg')||!get('commentSaveStatus').textContent.includes('gemmes automatisk'))return false;
+  inputs[0].value='Gemt mens jeg skriver';inputs[0].oninput();
+  if(printLoadComments(key).get(ss[0].id)!=='Gemt mens jeg skriver'||writes!==1)return false;
+  fail=true;inputs[1].value='Gem senere';inputs[1].oninput();
+  get('commentBack').click();
+  if(panel.removed||alerts!==1||!get('commentSaveStatus').textContent.includes('ikke gemmes')||preview)return false;
+  fail=false;get('commentBack').click();
+  const saved=printLoadComments(key);
+  return panel.removed&&writes===4&&preview===0&&saved.get(ss[0].id)==='Gemt mens jeg skriver'&&saved.get(ss[1].id)==='Gem senere';
+ }finally{document.createElement=prior.create;document.body=prior.body;document.activeElement=prior.active;document.querySelector=prior.query;alert=prior.alertFn}
+})()`);
+test('Overview draft shortcut counts only valid pupil comments in current class',String.raw`(()=>{
+ const memory={};localStorage.getItem=k=>memory[k]||null;localStorage.setItem=(k,v)=>memory[k]=v;localStorage.removeItem=k=>delete memory[k];localStorage.key=i=>Object.keys(memory)[i];Object.defineProperty(localStorage,'length',{get:()=>Object.keys(memory).length,configurable:true});
+ const roster=students(),t=printTestsFor('speed','p8','year'),key=printCommentKey('speed','p8',t),read=printCommentKey('reading','p8',printTestsFor('reading','p8','year'));
+ printSaveComments(printCommentKey('speed','other',printTestsFor('speed','other','year')),new Map([['other8','other']]));
+ printSaveComments(printCommentKey('speed','p7',printTestsFor('speed','p7','year')),new Map([['a7','previous year']]));
+ printSaveComments(printCommentKey('speed','p8',[{id:'deleted test'}]),new Map([['a8','deleted test']]));
+ localStorage.setItem(PRINT_COMMENT_PREFIX+'invalid','anything');
+ if(printCommentDrafts('p8',roster).length)return false;
+ printSaveComments(key,new Map([['a8','First'],['c8',' '],['deleted','deleted pupil']]));
+ let d=printCommentDrafts('p8',roster);
+ if(d.length!==1||d[0].key!==key||printDraftButtonText(d)!=='Fortsæt lærerkommentarer (1 af 3)')return false;
+ printSaveComments(read,new Map([['b8','Feedback']]));
+ d=printCommentDrafts('p8',roster);
+ if(d.length!==2||!printDraftButtonText(d).includes('2 prøveudvalg')||!d.some(x=>x.kind==='reading'&&printDraftLabel(x).includes('Læsning')))return false;
+ printSaveComments(read,new Map());printSaveComments(key,new Map(roster.map(s=>[s.id,'Complete'])));
+ if(printDraftButtonText(printCommentDrafts('p8',roster))!=='Åbn lærerkommentarer (3 af 3)')return false;
+ printSaveComments(key,new Map());
+ return !printDraftButtonText(printCommentDrafts('p8',roster));
+})()`);
+test('Overview shortcut appears, updates count and disappears when comments cleared',String.raw`(()=>{
+ const prior={query:document.querySelector,create:document.createElement,page,session:selectedSession};
+ let button=null;const print={parentElement:{insertBefore(b,before){if(before!==print)throw Error('wrong button');button=b}}};
+ document.querySelector=s=>s==='#studentPrint'?print:s==='#resumeComments'?button:null;
+ document.createElement=()=>({remove(){button=null}});page='overview';selectedSession='p8';
+ try{
+  const key=printCommentKey('speed','p8',printTestsFor('speed','p8','year')),c=new Map();
+  printRefreshCommentsShortcut();if(button)return false;
+  c.set('a8','First');printSaveComments(key,c);printRefreshCommentsShortcut();
+  if(!button||button.id!=='resumeComments'||!button.textContent.includes('1 af 3')||button.onclick!==printResumeComments)return false;
+  const original=button;c.set('b8','Second');printSaveComments(key,c);printRefreshCommentsShortcut();
+  if(button!==original||!button.textContent.includes('2 af 3'))return false;
+  page='students';printRefreshCommentsShortcut();if(button)return false;
+  page='overview';printRefreshCommentsShortcut();if(!button)return false;
+  selectedSession='p7';printSaveComments(printCommentKey('speed','p7',printTestsFor('speed','p7','year')),new Map());printRefreshCommentsShortcut();if(button)return false;
+  selectedSession='p8';printRefreshCommentsShortcut();if(!button)return false;
+  printSaveComments(key,new Map());printRefreshCommentsShortcut();return !button;
+ }finally{document.querySelector=prior.query;document.createElement=prior.create;page=prior.page;selectedSession=prior.session}
+})()`);
+test('Resume one saved test directly; choose between several saved test contexts',String.raw`(()=>{
+ const prior={open:printOpen,modal,query:document.querySelector};let selected,dialog,choice={value:'0'};
+ printOpen=(fromStudent,draft)=>{selected={fromStudent,draft}};
+ modal=(title,html,save,label)=>{dialog={title,html,save,label}};
+ document.querySelector=()=>choice;
+ const key=printCommentKey('speed','p8',printTestsFor('speed','p8','year')),other=printCommentKey('reading','p8',printTestsFor('reading','p8','year'));
+ try{
+  printSaveComments(key,new Map([['a8','First']]));printResumeComments();
+  if(selected?.draft.key!==key||selected.fromStudent||dialog)return false;
+  printSaveComments(other,new Map([['b8','Second']]));selected=null;printResumeComments();
+  if(selected||!dialog.html.includes('Vintertekst')||!dialog.html.includes('Læsning')||!dialog.html.includes('1 af 3 elever med kommentar'))return false;
+  choice.value=String(printCommentDrafts('p8',students()).findIndex(d=>d.key===other));dialog.save();
+  return selected?.draft.key===other&&!selected.fromStudent;
+ }finally{printSaveComments(key,new Map());printSaveComments(other,new Map());printOpen=prior.open;modal=prior.modal;document.querySelector=prior.query}
+})()`);
+test('Resume original exact chosen tests even after new test added, with comments and ordinary print still working',String.raw`(()=>{
+ const prior={modal,editor:printCommentEditor,query:document.querySelector,page,speedMode};const nodes=new Map();
+ const node=()=>({value:'',checked:false,style:{},click(){this.onclick?.()},setAttribute(){},querySelectorAll(){return []},querySelector(){return null}});
+ const get=s=>{if(!nodes.has(s))nodes.set(s,node());return nodes.get(s)};
+ let dialog,editor;
+ modal=(title,html,save,label)=>{nodes.clear();dialog={title,html,save,label}};
+ document.querySelector=s=>s==='#studentPrint'||s==='#resumeComments'?null:get(s);
+ printCommentEditor=(roster,comments,label,save,preview,ok,options)=>{editor={roster,comments,label,save,preview,ok,options}};
+ page='overview';speedMode=true;
+ const original=printTestsFor('speed','p8','history'),key=printCommentKey('speed','p8',original),single=printCommentKey('speed','p8',[original[0]]),added={id:'s9',sessionId:'p8',name:'Ny tekst',date:'2028-04-01',words:1000,questions:10,gradeLevel:8};
+ db.speed.tests.push(added);
+ try{
+  printSaveComments(key,new Map([['a8','Old set']]));printSaveComments(single,new Map([['a8','Single old test']]));
+  const drafts=printCommentDrafts('p8',students());const multi=drafts.find(d=>d.key===key),one=drafts.find(d=>d.key===single);
+  if(!multi||!one)return false;
+  printOpen(false,multi);
+  if(get('#printScope').value!=='saved'||editor?.options.currentKey!==key||editor.comments.get('a8')!=='Old set'||editor.roster.length!==3||editor.options.tests.map(t=>t.id).join(',')!=='s7,s8'||get('#printTest').innerHTML.includes('Ny tekst'))return false;
+  editor.comments.set('b8','New comment');if(!editor.save(editor.comments)||printLoadComments(key).get('b8')!=='New comment')return false;
+  editor=null;printOpen(false,one);
+  if(get('#printScope').value!=='single'||get('#printTest').value!=='s7'||editor?.options.currentKey!==single||editor.comments.get('a8')!=='Single old test')return false;
+  editor=null;printOpen(false);
+  if(editor||get('#printScope').value!=='single'||get('#printTest').value!=='s9')return false;
+  get('#printWriteComments').click();
+  return editor.options.tests[0].id==='s9'&&!editor.comments.size;
+ }finally{printSaveComments(key,new Map());printSaveComments(single,new Map());db.speed.tests.pop();modal=prior.modal;printCommentEditor=prior.editor;document.querySelector=prior.query;page=prior.page;speedMode=prior.speedMode}
+})()`);
 console.log(count+' tests');
