@@ -74,4 +74,36 @@ test('Print historical pupil without matching class is not assigned another pupi
  const h=printReport('speed',students()[1],printTestsFor('speed','p8','history').slice(0,1),printPrefs('speed'));
  return h.includes('ikke tilknyttet klassen')&&!h.includes('160 ord/min.');
 })()`);
+test('Print goal band and expected time are independently selectable',String.raw`(()=>{
+ const t=printTestsFor('speed','p8','year')[0],r=printRecord('speed',t,'a8'),p=printPrefs('speed');
+ p.fields.goal=true;p.fields.expectedTime=false;
+ let h=printSpeedResult(t,r,p.fields);
+ if(!h.includes('class="target-band"')||!h.includes('225–250 ord/min.')||h.includes('4:48–5:20')||h.includes('Forventet tid til denne tekst')||h.includes('metric-label">Mål for justeret læsehastighed'))return false;
+ p.fields.goal=false;p.fields.expectedTime=true;h=printSpeedResult(t,r,p.fields);
+ return !h.includes('target-band')&&!h.includes('225–250 ord/min.')&&h.includes('4:48–5:20')&&h.includes('Forventet tid til denne tekst');
+})()`);
+test('Print goal falls back to one text card if speed chart is unavailable',String.raw`(()=>{
+ const t=printTestsFor('speed','p8','year')[0],r=printRecord('speed',t,'a8'),p=printPrefs('speed');
+ p.fields.goal=true;p.fields.expectedTime=false;p.fields.charts=false;
+ const a=printSpeedResult(t,r,p.fields);p.fields.charts=true;p.fields.adjusted=false;
+ const b=printSpeedResult(t,r,p.fields);p.fields.adjusted=true;
+ const c=printSpeedResult(t,printRecord('speed',t,'b8'),p.fields);
+ return [a,b,c].every(h=>h.includes('metric-label">Mål for justeret læsehastighed')&&h.includes('225–250 ord/min.')&&!h.includes('class="target-band"')&&!h.includes('Forventet tid til denne tekst'));
+})()`);
+test('Print grade 9 open-ended target and shared chart scale',String.raw`(()=>{
+ const t={id:'g9',sessionId:'p8',gradeLevel:9,words:1200,questions:10},r={seconds:360,correct:10},p=printPrefs('speed');p.fields.goal=true;p.fields.expectedTime=false;
+ const h=printSpeedResult(t,r,p.fields),match=h.match(/bar-fill (?:blue|teal)" style="width:([0-9.]+)%"/g);
+ return h.includes('class="target-band open"')&&h.includes('Mindst 250 ord/min.')&&match?.length===3&&match[0].split('width:')[1]===match[1].split('width:')[1]&&!h.includes('NaN');
+})()`);
+test('Print reading-speed reminder always exactly once per pupil, not other test types',String.raw`(()=>{
+ const p=printPrefs('speed');for(const k of Object.keys(p.fields))p.fields[k]=false;p.notes=0;
+ const t=printTestsFor('speed','p8','history'),a=printReport('speed',students()[0],t,p),b=printReport('speed',students()[1],[],p),c=printReport('reading',students()[0],[],printPrefs('reading'));
+ return [a,b].every(h=>(h.match(/class="speed-learning-note"/g)||[]).length===1&&h.includes('skal helst være ens')&&h.includes('alle svar er rigtige'))&&!c.includes('speed-learning-note');
+})()`);
+test('Print previous combined goal choice migrates without changing saved preferences',String.raw`(()=>{
+ localStorage.setItem(PRINT_PREF_KEY,JSON.stringify({speed:{fields:{goal:false},notes:3}}));
+ const a=printPrefs('speed');if(a.fields.goal||a.fields.expectedTime||a.notes!==3)return false;
+ a.fields.expectedTime=true;printSavePrefs('speed',a);
+ const b=printPrefs('speed');return !b.fields.goal&&b.fields.expectedTime&&b.notes===3;
+})()`);
 console.log(count+' tests');

@@ -1565,13 +1565,13 @@ const PRINT_KINDS={speed:'Læsehastighed',reading:'Læsning',spelling:'Retskrivn
 function printFields(kind){
  const common=[['identity','Elevens navn og klasse'],['title','Prøvens navn'],['date','Prøvedato']];
  return [...common,...(kind==='speed'?
-  [['time','Læsetid'],['raw','Reel læsehastighed'],['understanding','Læseforståelse (rigtige svar)'],['adjusted','Justeret læsehastighed'],['goal','Klassetrinnets mål og forventet læsetid'],['median','Klassens median (justeret hastighed)']]:
+  [['time','Læsetid'],['raw','Reel læsehastighed'],['understanding','Læseforståelse (rigtige svar)'],['adjusted','Justeret læsehastighed'],['goal','Mål for justeret læsehastighed'],['expectedTime','Forventet læsetid for teksten'],['median','Klassens median (justeret hastighed)']]:
   [['total','Samlet antal rigtige og procent'],['categories',kind==='reading'?'Resultat for hver tekst':'Resultat for hver opgavetype'],['grade','Karakter'],['time','Tidsforbrug'],['median','Klassens median (rigtighed)']]),
   ['charts','Små søjlediagrammer'],['development','Udvikling mellem de valgte prøver']];
 }
 function printPrefs(kind){
  let saved={};try{saved=JSON.parse(localStorage.getItem(PRINT_PREF_KEY)||'{}')?.[kind]||{}}catch{}
- const fields=Object.fromEntries(printFields(kind).map(([k])=>[k,typeof saved.fields?.[k]==='boolean'?saved.fields[k]:!['median','development'].includes(k)]));
+ const fields=Object.fromEntries(printFields(kind).map(([k])=>[k,typeof saved.fields?.[k]==='boolean'?saved.fields[k]:k==='expectedTime'&&typeof saved.fields?.goal==='boolean'?saved.fields.goal:!['median','development'].includes(k)]));
  return {fields,notes:[0,3,5,8].includes(saved.notes)?saved.notes:5};
 }
 function printSavePrefs(kind,prefs){
@@ -1602,10 +1602,11 @@ function printMedian(kind,t){
 }
 function printNumber(v,unit=''){return Number.isFinite(v)?fmt(v)+unit:'Ikke registreret'}
 function printMetric(label,value,detail=''){return '<div class="metric"><div class="metric-label">'+esc(label)+'</div><strong>'+esc(value)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div>'}
-function printBar(label,value,max,unit='',color='blue',markers=[]){
+function printBar(label,value,max,unit='',color='blue',markers=[],goalRange=null){
  if(!Number.isFinite(value)||!Number.isFinite(max)||max<=0)return '';
  const pos=v=>Math.max(0,Math.min(100,v/max*100));
- return '<div class="bar-row"><div class="bar-caption"><span>'+esc(label)+'</span><b>'+esc(fmt(value)+unit)+'</b></div><div class="bar-track"><div class="bar-fill '+color+'" style="width:'+pos(value)+'%"></div>'+markers.filter(m=>Number.isFinite(m.value)).map(m=>'<i class="marker '+m.color+'" style="left:'+pos(m.value)+'%"></i>').join('')+'</div></div>';
+ const goalBand=goalRange&&Number.isFinite(goalRange[0])?'<span class="target-band'+(Number.isFinite(goalRange[1])?'':' open')+'" style="left:'+pos(goalRange[0])+'%;width:'+(pos(goalRange[1]??max)-pos(goalRange[0]))+'%"></span>':'';
+ return '<div class="bar-row"><div class="bar-caption"><span>'+esc(label)+'</span><b>'+esc(fmt(value)+unit)+'</b></div><div class="bar-track"><div class="bar-fill '+color+'" style="width:'+pos(value)+'%"></div>'+goalBand+markers.filter(m=>Number.isFinite(m.value)).map(m=>'<i class="marker '+m.color+'" style="left:'+pos(m.value)+'%"></i>').join('')+'</div></div>';
 }
 function printDuration(seconds){return Number.isFinite(seconds)&&seconds>0?Math.floor(seconds/60)+' min. '+String(seconds%60).padStart(2,'0')+' sek.':'Ikke registreret'}
 function printTitle(kind,t,r,f,index){
@@ -1617,17 +1618,30 @@ function printSpeedResult(t,r,f){
  const c=speedCalc(t,r),status=speedStatus(t,r);
  let metrics=[],bars=[],explain=[];
  const g=speedGoal(t),ref=speedTextReference(t),med=f.median?printMedian('speed',t):null;
+ const goalLabel=g?(g[1]?fmt(g[0])+'–'+fmt(g[1])+' ord/min.':'Mindst '+fmt(g[0])+' ord/min.'):'Ikke fastsat';
+ const showGoalBand=!!(f.goal&&g&&f.charts&&f.adjusted&&Number.isFinite(c?.j));
  if(f.time)metrics.push(printMetric('Din læsetid',printDuration(r?.status?null:r?.seconds)));
- if(f.raw){metrics.push(printMetric('Din læsehastighed',printNumber(c?.w,' ord/min.')));explain.push('Læsehastighed: hvor mange ord du læser på et minut.')}
+ if(f.raw){metrics.push(printMetric('Din reelle læsehastighed',printNumber(c?.w,' ord/min.')));explain.push('Læsehastighed: hvor mange ord du læser på et minut.')}
  if(f.understanding)metrics.push(printMetric('Din læseforståelse',printNumber(c?.f,' %'),Number.isFinite(c?.f)?r.correct+' af '+t.questions+' rigtige svar':''));
  if(f.adjusted){metrics.push(printMetric('Din justerede læsehastighed',printNumber(c?.j,' ord/min.')));explain.push('Justeret læsehastighed: din læsehastighed ganget med andelen af rigtige svar. Både fart og forståelse tæller.')}
- if(f.goal&&g){let label=g[1]?fmt(g[0])+'–'+fmt(g[1])+' ord/min.':'Mindst '+fmt(g[0])+' ord/min.';metrics.push(printMetric('Mål for justeret læsehastighed',label),printMetric('Forventet tid til denne tekst',ref?speedReferenceLabel(ref)+' min:sek':'–','Ved alle svar rigtige'));explain.push('Den forventede læsetid er vejledende og gælder selve teksten, ikke tiden til spørgsmålene.')}
- else if(f.goal)metrics.push(printMetric('Klassetrinnets mål','Ikke fastsat'));
+ // Mål og forventet tid er uafhængige. Målområdet vises kun én gang:
+ // i diagrammet når det kan vises dér, ellers på et resultatkort.
+ if(f.goal&&!showGoalBand)metrics.push(printMetric('Mål for justeret læsehastighed',goalLabel));
+ if(f.expectedTime){
+  metrics.push(printMetric('Forventet tid til denne tekst',ref?speedReferenceLabel(ref)+' min:sek':'Ikke fastsat',ref?'Ved alle svar rigtige':''));
+  if(ref)explain.push('Den forventede læsetid er vejledende og gælder selve teksten, ikke tiden til spørgsmålene.');
+ }
  if(f.median)metrics.push(printMetric('Klassens justerede median',Number.isFinite(med)?fmt(med)+' ord/min.':'Ikke beregnet','Klassens midterste resultat'));
  if(f.charts&&c){
-  const max=Math.max(1,...[f.raw?c.w:null,f.adjusted?c.j:null,f.adjusted&&f.goal&&g?(g[1]||g[0]):null,f.adjusted?med:null].filter(Number.isFinite));
+  const highest=Math.max(1,...[f.raw?c.w:null,f.adjusted?c.j:null,showGoalBand?(g[1]??g[0]):null,f.adjusted&&f.median?med:null].filter(Number.isFinite));
+  // Samme skala for de to hastigheder og lidt luft efter målområdet.
+  const max=Math.max(50,Math.ceil(highest*1.08/25)*25);
   if(f.raw)bars.push(printBar('Reel hastighed',c.w,max,' ord/min.'));
-  if(f.adjusted){const markers=[];if(f.goal&&g)markers.push(...g.filter(Number.isFinite).map(value=>({value,color:'green'})));if(f.median&&Number.isFinite(med))markers.push({value:med,color:'purple'});bars.push(printBar('Justeret hastighed',c.j,max,' ord/min.','teal',markers));if(Number.isFinite(c.j)&&markers.length)bars.push('<div class="chart-key">'+(f.goal&&g?'<span class="green-key">Mål</span>':'')+(f.median&&Number.isFinite(med)?'<span class="purple-key">Klassens median</span>':'')+'</div>')}
+  if(f.adjusted){
+   const markers=f.median&&Number.isFinite(med)?[{value:med,color:'purple'}]:[];
+   bars.push(printBar('Justeret hastighed',c.j,max,' ord/min.','teal',markers,showGoalBand?g:null));
+   if(Number.isFinite(c.j)&&(showGoalBand||markers.length))bars.push('<div class="chart-key speed-goal-key">'+(showGoalBand?'<span class="green-key">Mål for justeret læsehastighed: <b>'+esc(goalLabel)+'</b></span>':'')+(markers.length?'<span class="purple-key">Klassens median</span>':'')+'</div>');
+  }
   if(f.understanding)bars.push(printBar('Læseforståelse',c.f,100,' %','teal'));
  }
  return (status!=='Gennemført'?'<p class="status">'+esc(status)+'</p>':'')+(c||!r||!r.status?'<div class="metrics">'+metrics.join('')+'</div>':'')+(bars.some(Boolean)?'<div class="bars">'+bars.join('')+'</div>':'')+(explain.length&&(c||!r||!r.status)?'<div class="explanation">'+explain.map(s=>'<p>'+esc(s)+'</p>').join('')+'</div>':'');
@@ -1665,8 +1679,9 @@ function printReport(kind,student,tests,prefs){
  const entries=tests.map((t,i)=>({t,index:i+1,sid:chain.get(t.sessionId),r:printRecord(kind,t,chain.get(t.sessionId))})).filter(e=>e.sid||tests.length===1);
  const title=kind==='speed'?'Mine læsehastighedsresultater':kind==='reading'?'Mine læseresultater':'Mine retskrivningsresultater';
  const body=entries.map(({t,r,sid,index})=>'<section class="test">'+printTitle(kind,t,r,f,index)+(sid?(kind==='speed'?printSpeedResult(t,r,f):printRegularResult(kind,t,r,f)):'<p class="status">Du var ikke tilknyttet klassen ved denne prøve.</p>')+'</section>').join('');
+ const learningNote=kind==='speed'?'<div class="speed-learning-note"><strong>Husk:</strong> Din reelle og justerede læsehastighed skal helst være ens. Det er de, når alle svar er rigtige. Det handler både om at læse i et godt tempo og om at forstå det, du læser.</div>':'';
  const notes=prefs.notes?'<section class="notes"><h2>Min lærers kommentar</h2>'+Array.from({length:prefs.notes},()=>'<div class="note-line"></div>').join('')+'</section>':'';
- return '<article class="report"><header class="report-header"><h1>'+title+'</h1>'+(f.identity?'<div class="student-name">'+esc(student.name)+'</div><div class="student-class">'+esc([s?.name,s?.year].filter(Boolean).join(' · '))+'</div>':'')+'</header>'+(body||'<p class="status">Ingen prøver i den valgte periode.</p>')+(f.development?printDevelopment(kind,entries,f):'')+notes+'</article>';
+ return '<article class="report"><header class="report-header"><h1>'+title+'</h1>'+(f.identity?'<div class="student-name">'+esc(student.name)+'</div><div class="student-class">'+esc([s?.name,s?.year].filter(Boolean).join(' · '))+'</div>':'')+'</header>'+(body||'<p class="status">Ingen prøver i den valgte periode.</p>')+(f.development?printDevelopment(kind,entries,f):'')+learningNote+notes+'</article>';
 }
 const PRINT_CSS=`
 @page{size:A4 portrait;margin:13mm 12mm}
@@ -1681,7 +1696,7 @@ h2{font-size:13pt;margin:0 0 1.5mm;line-height:1.2;color:#244e67}h3{font-size:11
 .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm;margin-bottom:2mm;break-inside:avoid}
 .metrics:empty{display:none}.metric{border:1px solid #d6dfe6;border-radius:2mm;padding:2.5mm;background:#f8fafb;min-width:0}
 .metric-label{color:#425568;font-size:9pt;line-height:1.2;margin-bottom:1mm}.metric strong{display:block;font-size:12pt;line-height:1.2;color:#17384b}.metric small{display:block;color:#536578;font-size:8.7pt;margin-top:1mm}
-.bars{margin:2.7mm 0;break-inside:avoid}.bar-row{margin:1.5mm 0}.bar-caption{display:flex;justify-content:space-between;gap:3mm;font-size:9pt}.bar-track{height:2.5mm;border:1px solid #b9c9d4;background:#edf2f5;border-radius:1mm;position:relative;margin:0.6mm 0 0}.bar-fill{height:100%;border-radius:.7mm}.blue{background:#527dba}.teal{background:#287b77}.marker{position:absolute;top:-.7mm;height:3.7mm;width:0;border-left:1mm solid}.marker.green{border-color:#277b42}.marker.purple{border-color:#8352a0}.chart-key{font-size:8.4pt;display:flex;gap:4mm;color:#536578;margin-top:1mm}.chart-key span:before{content:'';display:inline-block;width:2mm;height:2mm;margin-right:1mm;border-radius:.3mm;background:#8352a0}.chart-key .green-key:before{background:#277b42}
+.bars{margin:2.7mm 0;break-inside:avoid}.bar-row{margin:1.5mm 0}.bar-caption{display:flex;justify-content:space-between;gap:3mm;font-size:9pt}.bar-track{height:2.5mm;border:1px solid #b9c9d4;background:#edf2f5;border-radius:1mm;position:relative;margin:0.6mm 0 0}.bar-fill{height:100%;border-radius:.7mm}.blue{background:#527dba}.teal{background:#287b77}.marker{position:absolute;top:-.7mm;height:3.7mm;width:0;border-left:1mm solid}.marker.green{border-color:#277b42}.marker.purple{border-color:#8352a0}.chart-key{font-size:8.4pt;display:flex;gap:4mm;color:#536578;margin-top:1mm}.chart-key span:before{content:'';display:inline-block;width:2mm;height:2mm;margin-right:1mm;border-radius:.3mm;background:#8352a0}.chart-key .green-key:before{background:#d6ead8;border:1px solid #277b42;vertical-align:-.2mm}.target-band{position:absolute;top:-.65mm;bottom:-.65mm;background:#6fbf7b50;border:1px solid #277b42;border-left:1mm solid #277b42;border-right:1mm solid #277b42;z-index:2;print-color-adjust:exact}.target-band.open{border-right:0}.marker{z-index:3}.speed-goal-key{margin:1mm 0 2mm;flex-wrap:wrap;color:#345a40}.speed-learning-note{break-inside:avoid;margin:3mm 0 4mm;padding:2.5mm 3mm;border:1px solid #bad2c2;border-left:3px solid #287b77;background:#f2f8f4;font-size:9.5pt;line-height:1.35;color:#254838}
 .explanation{font-size:9pt;color:#425568;border-left:2px solid #aebfc9;padding-left:2.5mm;margin:2.5mm 0 0;break-inside:avoid}.explanation p{margin:1mm 0}
 .status{color:#536578;font-weight:700;margin:2mm 0}.categories{width:100%;border-collapse:collapse;font-size:9.5pt}.categories th{text-align:left;color:#536578;font-size:9pt;font-weight:600}.categories th,.categories td{padding:1.5mm 1mm;border-bottom:1px solid #d6dfe6;vertical-align:middle}.categories .numeric{text-align:right;white-space:nowrap}.category-bar{width:24%}.categories tr{break-inside:avoid}.categories thead{display:table-header-group}
 .development{margin:3mm 0 4mm;break-inside:avoid}.development p{margin:0 0 2mm;font-size:9pt;color:#536578}.development-row{display:flex;justify-content:space-between;gap:3mm;border-bottom:1px solid #d6dfe6;padding:1.5mm 0;flex-wrap:wrap;font-size:9.5pt}
