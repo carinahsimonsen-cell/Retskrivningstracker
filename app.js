@@ -1559,4 +1559,206 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-material-i
 const materialOldBackup=bindBackup;bindBackup=function(){materialOldBackup();const exp=$('#exportBackup'),inp=$('#importBackup');if(!exp||!inp)return;exp.onclick=async()=>{exp.disabled=inp.disabled=true;try{const snapshot=JSON.parse(JSON.stringify(db)),files={};for(const l of snapshot.speed?.library||[])for(const m of Object.values(l.materials||{})){const f=await materialGet(m.id);if(!f)throw Error('Mangler fil: '+m.name);files[m.id]=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(f)})}materialDownload(new Blob([JSON.stringify({...snapshot,materialFiles:files,exportedAt:new Date().toISOString()})],{type:'application/json'}),'retskrivningstracker-backup-'+today()+'.json');toast('Sikkerhedskopi downloadet inklusive prøvemateriale')}catch(e){alert('Sikkerhedskopien kunne ikke gemmes: '+e.message)}finally{exp.disabled=inp.disabled=false}};
 inp.onchange=async e=>{const f=e.target.files?.[0];if(!f)return;exp.disabled=inp.disabled=true;const created=[];let committed=false;try{const x=JSON.parse(await f.text());if(!x||!['sessions','students','tests','results'].every(k=>Array.isArray(x[k])))throw Error('Ukendt filformat');if(!confirm('Erstat ALLE data i denne browser med sikkerhedskopien?'))return;const old=db,oldIds=(old.speed?.library||[]).flatMap(l=>Object.values(l.materials||{}).map(m=>m.id));const next={version:x.version||1,sessions:x.sessions,students:x.students,tests:x.tests,results:x.results,libraryTests:Array.isArray(x.libraryTests)?x.libraryTests:[],speed:x.speed&&['library','tests','results'].every(k=>Array.isArray(x.speed[k]))?x.speed:{library:[],tests:[],results:[]}};for(const l of next.speed.library)for(const m of Object.values(l.materials||{})){const data=x.materialFiles?.[m.id];if(typeof data!=='string'||!data.startsWith('data:'))throw Error('Mangler vedhæftning: '+m.name);const blob=await (await fetch(data)).blob();const key=uid();await materialPut(key,blob);created.push(key);m.id=key}db=next;try{ensureLibrary();if(!save())throw Error('Data kunne ikke gemmes')}catch(e){db=old;throw e}committed=true;selectedSession=db.sessions[0]?.id||'';selectedStudent='';selectedTest='';for(const key of oldIds)await materialDelete(key).catch(()=>{});render();toast('Sikkerhedskopien er gendannet inklusive prøvemateriale')}catch(e){if(!committed)for(const key of created)await materialDelete(key).catch(()=>{});alert('Filen kunne ikke indlæses: '+e.message)}finally{exp.disabled=inp.disabled=false;inp.value=''}}};
 
+// Elevvenlig udskrift. Kun læsning af elevdata; valg gemmes separat fra databasen.
+const PRINT_PREF_KEY='proevetracker_print_v1';
+const PRINT_KINDS={speed:'Læsehastighed',reading:'Læsning',spelling:'Retskrivning'};
+function printFields(kind){
+ const common=[['identity','Elevens navn og klasse'],['title','Prøvens navn'],['date','Prøvedato']];
+ return [...common,...(kind==='speed'?
+  [['time','Læsetid'],['raw','Reel læsehastighed'],['understanding','Læseforståelse (rigtige svar)'],['adjusted','Justeret læsehastighed'],['goal','Klassetrinnets mål og forventet læsetid'],['median','Klassens median (justeret hastighed)']]:
+  [['total','Samlet antal rigtige og procent'],['categories',kind==='reading'?'Resultat for hver tekst':'Resultat for hver opgavetype'],['grade','Karakter'],['time','Tidsforbrug'],['median','Klassens median (rigtighed)']]),
+  ['charts','Små søjlediagrammer'],['development','Udvikling mellem de valgte prøver']];
+}
+function printPrefs(kind){
+ let saved={};try{saved=JSON.parse(localStorage.getItem(PRINT_PREF_KEY)||'{}')?.[kind]||{}}catch{}
+ const fields=Object.fromEntries(printFields(kind).map(([k])=>[k,typeof saved.fields?.[k]==='boolean'?saved.fields[k]:!['median','development'].includes(k)]));
+ return {fields,notes:[0,3,5,8].includes(saved.notes)?saved.notes:5};
+}
+function printSavePrefs(kind,prefs){
+ try{const old=JSON.parse(localStorage.getItem(PRINT_PREF_KEY)||'{}')||{};localStorage.setItem(PRINT_PREF_KEY,JSON.stringify({...old,[kind]:prefs}))}catch{}
+}
+function printSessionChain(id){
+ const list=[],seen=new Set();while(id&&!seen.has(id)){const s=db.sessions.find(x=>x.id===id);if(!s)break;seen.add(id);list.push(s);id=s.previousId}return list;
+}
+function printStudentChain(student){
+ const chain=new Map();const sessions=printSessionChain(student.sessionId);let st=student;
+ for(const s of sessions){if(!st||st.sessionId!==s.id)break;chain.set(s.id,st.id);st=db.students.find(x=>x.id===st.previousStudentId)}
+ return chain;
+}
+function printTestDate(kind,t){return kind==='speed'?t.date||'':effectiveTestDate(t)}
+function printTestsFor(kind,sessionId,scope){
+ const ids=new Set((scope==='year'?[{id:sessionId}]:printSessionChain(sessionId)).map(s=>s.id));
+ const source=kind==='speed'?(db.speed?.tests||[]):db.tests.filter(t=>kindOf(t)===kind);
+ return source.filter(t=>ids.has(t.sessionId)).sort((a,b)=>printTestDate(kind,a).localeCompare(printTestDate(kind,b))||String(a.name).localeCompare(String(b.name),'da'));
+}
+function printRecord(kind,t,studentId){
+ if(!studentId)return null;
+ return (kind==='speed'?(db.speed?.results||[]):db.results).find(r=>r.studentId===studentId&&r.testId===t.id&&(!r.sessionId||r.sessionId===t.sessionId))||null;
+}
+function printMedian(kind,t){
+ const ids=new Set(db.students.filter(s=>s.sessionId===t.sessionId).map(s=>s.id));
+ const rs=kind==='speed'?db.speed?.results||[]:db.results;
+ return median(rs.filter(r=>r.testId===t.id&&ids.has(r.studentId)&&(!r.sessionId||r.sessionId===t.sessionId)).map(r=>kind==='speed'?speedCalc(t,r)?.j:computed(r)?.percent).filter(Number.isFinite));
+}
+function printNumber(v,unit=''){return Number.isFinite(v)?fmt(v)+unit:'Ikke registreret'}
+function printMetric(label,value,detail=''){return '<div class="metric"><div class="metric-label">'+esc(label)+'</div><strong>'+esc(value)+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div>'}
+function printBar(label,value,max,unit='',color='blue',markers=[]){
+ if(!Number.isFinite(value)||!Number.isFinite(max)||max<=0)return '';
+ const pos=v=>Math.max(0,Math.min(100,v/max*100));
+ return '<div class="bar-row"><div class="bar-caption"><span>'+esc(label)+'</span><b>'+esc(fmt(value)+unit)+'</b></div><div class="bar-track"><div class="bar-fill '+color+'" style="width:'+pos(value)+'%"></div>'+markers.filter(m=>Number.isFinite(m.value)).map(m=>'<i class="marker '+m.color+'" style="left:'+pos(m.value)+'%"></i>').join('')+'</div></div>';
+}
+function printDuration(seconds){return Number.isFinite(seconds)&&seconds>0?Math.floor(seconds/60)+' min. '+String(seconds%60).padStart(2,'0')+' sek.':'Ikke registreret'}
+function printTitle(kind,t,r,f,index){
+ const s=db.sessions.find(x=>x.id===t.sessionId);
+ const date=kind==='speed'?t.date:r?.takenDate||effectiveTestDate(t);
+ return '<header class="test-heading"><h2>'+esc(f.title?t.name||'Prøve '+index:'Prøve '+index)+'</h2>'+((f.date&&date)||f.identity?'<div class="test-meta">'+esc([f.date&&date?dkDate(date):'',f.identity?[s?.name,s?.year].filter(Boolean).join(' · '):''].filter(Boolean).join(' · '))+'</div>':'')+'</header>';
+}
+function printSpeedResult(t,r,f){
+ const c=speedCalc(t,r),status=speedStatus(t,r);
+ let metrics=[],bars=[],explain=[];
+ const g=speedGoal(t),ref=speedTextReference(t),med=f.median?printMedian('speed',t):null;
+ if(f.time)metrics.push(printMetric('Din læsetid',printDuration(r?.status?null:r?.seconds)));
+ if(f.raw){metrics.push(printMetric('Din læsehastighed',printNumber(c?.w,' ord/min.')));explain.push('Læsehastighed: hvor mange ord du læser på et minut.')}
+ if(f.understanding)metrics.push(printMetric('Din læseforståelse',printNumber(c?.f,' %'),Number.isFinite(c?.f)?r.correct+' af '+t.questions+' rigtige svar':''));
+ if(f.adjusted){metrics.push(printMetric('Din justerede læsehastighed',printNumber(c?.j,' ord/min.')));explain.push('Justeret læsehastighed: din læsehastighed ganget med andelen af rigtige svar. Både fart og forståelse tæller.')}
+ if(f.goal&&g){let label=g[1]?fmt(g[0])+'–'+fmt(g[1])+' ord/min.':'Mindst '+fmt(g[0])+' ord/min.';metrics.push(printMetric('Mål for justeret læsehastighed',label),printMetric('Forventet tid til denne tekst',ref?speedReferenceLabel(ref)+' min:sek':'–','Ved alle svar rigtige'));explain.push('Den forventede læsetid er vejledende og gælder selve teksten, ikke tiden til spørgsmålene.')}
+ else if(f.goal)metrics.push(printMetric('Klassetrinnets mål','Ikke fastsat'));
+ if(f.median)metrics.push(printMetric('Klassens justerede median',Number.isFinite(med)?fmt(med)+' ord/min.':'Ikke beregnet','Klassens midterste resultat'));
+ if(f.charts&&c){
+  const max=Math.max(1,...[f.raw?c.w:null,f.adjusted?c.j:null,f.adjusted&&f.goal&&g?(g[1]||g[0]):null,f.adjusted?med:null].filter(Number.isFinite));
+  if(f.raw)bars.push(printBar('Reel hastighed',c.w,max,' ord/min.'));
+  if(f.adjusted){const markers=[];if(f.goal&&g)markers.push(...g.filter(Number.isFinite).map(value=>({value,color:'green'})));if(f.median&&Number.isFinite(med))markers.push({value:med,color:'purple'});bars.push(printBar('Justeret hastighed',c.j,max,' ord/min.','teal',markers));if(Number.isFinite(c.j)&&markers.length)bars.push('<div class="chart-key">'+(f.goal&&g?'<span class="green-key">Mål</span>':'')+(f.median&&Number.isFinite(med)?'<span class="purple-key">Klassens median</span>':'')+'</div>')}
+  if(f.understanding)bars.push(printBar('Læseforståelse',c.f,100,' %','teal'));
+ }
+ return (status!=='Gennemført'?'<p class="status">'+esc(status)+'</p>':'')+(c||!r||!r.status?'<div class="metrics">'+metrics.join('')+'</div>':'')+(bars.some(Boolean)?'<div class="bars">'+bars.join('')+'</div>':'')+(explain.length&&(c||!r||!r.status)?'<div class="explanation">'+explain.map(s=>'<p>'+esc(s)+'</p>').join('')+'</div>':'');
+}
+function printRegularResult(kind,t,r,f){
+ const c=r?computed(r):null;
+ if(!c)return '<p class="status">'+esc(r?.status?statusLabel(r.status):'Ikke registreret')+'</p>';
+ const metrics=[],bars=[];
+ if(f.total){metrics.push(printMetric('Dit samlede resultat',fmt(c.correct)+' af '+fmt(c.max)+' rigtige',pct(c.percent)+' rigtige'));if(f.charts)bars.push(printBar('Samlet rigtighed',c.percent,100,' %','blue',f.median?[{value:printMedian(kind,t),color:'purple'}]:[]))}
+ if(f.grade)metrics.push(printMetric('Din karakter',c.grade??'Ikke fastsat'));
+ if(f.time){const d=timeDetailsForResult(r,t);metrics.push(printMetric('Dit tidsforbrug',d?.valid?formatSeconds(d.spent)+' min:sek':'Ikke registreret',d?.limit?'Tid til rådighed: '+d.limit+' min.':''))}
+ if(f.median){const m=printMedian(kind,t);metrics.push(printMetric('Klassens median',Number.isFinite(m)?pct(m):'Ikke beregnet','Klassens midterste resultat'))}
+ let catRows='';
+ if(f.categories){
+  catRows=(t.categories||[]).filter(cat=>Number(cat.max)>0).map(cat=>{
+   const i=t.categories.indexOf(cat),title=kind==='reading'?'Tekst '+(i+1)+(readingDisplayTitle(t,i,r)?' – '+readingDisplayTitle(t,i,r):''):cat.name;
+   const e=r.errors?.[cat.id],valid=e!==null&&e!==undefined&&e!==''&&Number.isFinite(Number(e));const right=valid?Number(cat.max)-Number(e):null,rate=valid?100*right/Number(cat.max):null;
+   return '<tr><td>'+esc(title)+'</td><td class="numeric">'+esc(valid?fmt(right)+' / '+fmt(cat.max):'–')+'</td><td class="numeric">'+esc(valid?pct(rate):'–')+'</td>'+(f.charts?'<td class="category-bar">'+(valid?'<div class="bar-track"><div class="bar-fill blue" style="width:'+Math.max(0,Math.min(100,rate))+'%"></div></div>':'')+'</td>':'')+'</tr>';
+  }).join('');
+ }
+ return '<div class="metrics">'+metrics.join('')+'</div>'+(bars.length?'<div class="bars">'+bars.join('')+(f.median&&Number.isFinite(printMedian(kind,t))?'<div class="chart-key"><span class="purple-key">Klassens median</span></div>':'')+'</div>':'')+(catRows?'<h3>'+esc(kind==='reading'?'Dine resultater pr. tekst':'Dine resultater pr. opgavetype')+'</h3><table class="categories"><thead><tr><th>'+esc(kind==='reading'?'Tekst':'Opgavetype')+'</th><th class="numeric">Rigtige</th><th class="numeric">Procent</th>'+(f.charts?'<th aria-label="Diagram"></th>':'')+'</tr></thead><tbody>'+catRows+'</tbody></table>':'');
+}
+function printDevelopment(kind,entries,f){
+ const labels=kind==='speed'?[['adjusted','Justeret hastighed','j',' ord/min.'],['raw','Læsehastighed','w',' ord/min.'],['understanding','Læseforståelse','f',' %']]:[['total','Samlet rigtighed','percent',' %']];
+ const rows=labels.filter(([k])=>f[k]).map(([,label,key,unit])=>{
+  const vals=entries.map(({t,r,index})=>({t,r,index,v:kind==='speed'?speedCalc(t,r)?.[key]:r?computed(r)?.[key]:null})).filter(x=>Number.isFinite(x.v));
+  if(vals.length<2)return '';
+  const first=vals[0],last=vals.at(-1),delta=last.v-first.v,changeUnit=unit===' %'?' procentpoint':unit;
+  return '<div class="development-row"><b>'+esc(label)+'</b><span>'+esc(fmt(first.v)+unit+' → '+fmt(last.v)+unit)+'</span><strong>'+esc((delta>0?'+':'')+fmt(delta)+changeUnit)+'</strong></div>';
+ }).filter(Boolean);
+ return rows.length?'<section class="development"><h2>Din udvikling</h2><p>Fra dit første til dit seneste registrerede resultat blandt de valgte prøver.</p>'+rows.join('')+'</section>':'';
+}
+function printReport(kind,student,tests,prefs){
+ const f=prefs.fields,chain=printStudentChain(student),s=db.sessions.find(x=>x.id===student.sessionId);
+ const entries=tests.map((t,i)=>({t,index:i+1,sid:chain.get(t.sessionId),r:printRecord(kind,t,chain.get(t.sessionId))})).filter(e=>e.sid||tests.length===1);
+ const title=kind==='speed'?'Mine læsehastighedsresultater':kind==='reading'?'Mine læseresultater':'Mine retskrivningsresultater';
+ const body=entries.map(({t,r,sid,index})=>'<section class="test">'+printTitle(kind,t,r,f,index)+(sid?(kind==='speed'?printSpeedResult(t,r,f):printRegularResult(kind,t,r,f)):'<p class="status">Du var ikke tilknyttet klassen ved denne prøve.</p>')+'</section>').join('');
+ const notes=prefs.notes?'<section class="notes"><h2>Min lærers kommentar</h2>'+Array.from({length:prefs.notes},()=>'<div class="note-line"></div>').join('')+'</section>':'';
+ return '<article class="report"><header class="report-header"><h1>'+title+'</h1>'+(f.identity?'<div class="student-name">'+esc(student.name)+'</div><div class="student-class">'+esc([s?.name,s?.year].filter(Boolean).join(' · '))+'</div>':'')+'</header>'+(body||'<p class="status">Ingen prøver i den valgte periode.</p>')+(f.development?printDevelopment(kind,entries,f):'')+notes+'</article>';
+}
+const PRINT_CSS=`
+@page{size:A4 portrait;margin:13mm 12mm}
+*{box-sizing:border-box}html{background:#e8ecf1}body{margin:0;color:#17283b;font:10.5pt/1.35 Arial,sans-serif;overflow-wrap:anywhere;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.report{max-width:210mm;margin:16px auto;padding:13mm 12mm;min-height:297mm;background:#fff;box-shadow:0 2px 12px #20304026}
+.report-header{border-bottom:2px solid #244e67;padding-bottom:4mm;margin-bottom:4mm;break-inside:avoid}
+h1{font-size:23pt;line-height:1.13;color:#244e67;margin:0 0 2.5mm;font-weight:700}
+.student-name{font-size:18pt;font-weight:bold}.student-class,.test-meta{color:#536578;font-size:10pt}
+h2{font-size:13pt;margin:0 0 1.5mm;line-height:1.2;color:#244e67}h3{font-size:11pt;margin:3mm 0 1mm;color:#244e67}
+.test{margin:0 0 4mm;padding:0 0 3mm;border-bottom:1px solid #d6dfe6}
+.test-heading{margin-bottom:2.5mm;break-after:avoid}.test-meta{margin-top:1mm}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm;margin-bottom:2mm;break-inside:avoid}
+.metrics:empty{display:none}.metric{border:1px solid #d6dfe6;border-radius:2mm;padding:2.5mm;background:#f8fafb;min-width:0}
+.metric-label{color:#425568;font-size:9pt;line-height:1.2;margin-bottom:1mm}.metric strong{display:block;font-size:12pt;line-height:1.2;color:#17384b}.metric small{display:block;color:#536578;font-size:8.7pt;margin-top:1mm}
+.bars{margin:2.7mm 0;break-inside:avoid}.bar-row{margin:1.5mm 0}.bar-caption{display:flex;justify-content:space-between;gap:3mm;font-size:9pt}.bar-track{height:2.5mm;border:1px solid #b9c9d4;background:#edf2f5;border-radius:1mm;position:relative;margin:0.6mm 0 0}.bar-fill{height:100%;border-radius:.7mm}.blue{background:#527dba}.teal{background:#287b77}.marker{position:absolute;top:-.7mm;height:3.7mm;width:0;border-left:1mm solid}.marker.green{border-color:#277b42}.marker.purple{border-color:#8352a0}.chart-key{font-size:8.4pt;display:flex;gap:4mm;color:#536578;margin-top:1mm}.chart-key span:before{content:'';display:inline-block;width:2mm;height:2mm;margin-right:1mm;border-radius:.3mm;background:#8352a0}.chart-key .green-key:before{background:#277b42}
+.explanation{font-size:9pt;color:#425568;border-left:2px solid #aebfc9;padding-left:2.5mm;margin:2.5mm 0 0;break-inside:avoid}.explanation p{margin:1mm 0}
+.status{color:#536578;font-weight:700;margin:2mm 0}.categories{width:100%;border-collapse:collapse;font-size:9.5pt}.categories th{text-align:left;color:#536578;font-size:9pt;font-weight:600}.categories th,.categories td{padding:1.5mm 1mm;border-bottom:1px solid #d6dfe6;vertical-align:middle}.categories .numeric{text-align:right;white-space:nowrap}.category-bar{width:24%}.categories tr{break-inside:avoid}.categories thead{display:table-header-group}
+.development{margin:3mm 0 4mm;break-inside:avoid}.development p{margin:0 0 2mm;font-size:9pt;color:#536578}.development-row{display:flex;justify-content:space-between;gap:3mm;border-bottom:1px solid #d6dfe6;padding:1.5mm 0;flex-wrap:wrap;font-size:9.5pt}
+.notes{margin-top:5mm;break-inside:avoid}.note-line{height:8mm;border-bottom:1px solid #a9b5b9}
+@media print{html,body{background:#fff;margin:0;padding:0}.report{max-width:none;margin:0;padding:0;min-height:0;box-shadow:none;break-before:page}.report:first-child{break-before:auto}.test-heading,h3{break-after:avoid}h1,h2,h3{break-after:avoid}.note-line{break-inside:avoid}}
+@media screen and (max-width:600px){.report{padding:16px 12px;margin:6px;min-height:0}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}h1{font-size:19pt}.student-name{font-size:15pt}}
+`;
+function printDocument(kind,roster,tests,prefs){return '<!doctype html><html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Elevresultater</title><style>'+PRINT_CSS+'</style></head><body>'+roster.map(s=>printReport(kind,s,tests,prefs)).join('')+'</body></html>'}
+function printPreview(html,count){
+ const old=$('#printPreview');if(old)old.remove();
+ const panel=document.createElement('div');panel.id='printPreview';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','Forhåndsvisning af elevresultater');panel.style.cssText='position:fixed;inset:0;z-index:40;background:#e8ecf1;display:flex;flex-direction:column';
+ panel.innerHTML='<header style="background:white;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;border-bottom:1px solid #cdd7de"><div><strong>Forhåndsvisning · '+count+' elev(er)</strong><div class="hint">A4 · Hver elev starter på en ny side. Du kan også vælge Gem som PDF i printdialogen.</div></div><div style="display:flex;gap:8px"><button type="button" class="btn outline" id="printBack">Tilbage til valg</button><button type="button" class="btn" id="printNow" disabled>Print / gem som PDF</button></div></header><iframe title="Forhåndsvisning af elevark" style="border:0;width:100%;flex:1;min-height:0" id="printFrame"></iframe>';
+ document.body.appendChild(panel);
+ const iframe=panel.querySelector('iframe'),button=panel.querySelector('#printNow'),previousFocus=document.activeElement;
+ function close(){panel.remove();previousFocus?.focus()}
+ panel.querySelector('#printBack').onclick=close;
+ iframe.onload=()=>{button.disabled=false};
+ iframe.srcdoc=html;
+ button.onclick=()=>{if(!iframe.contentWindow)return;iframe.contentWindow.focus();iframe.contentWindow.print()};
+ panel.addEventListener('keydown',e=>{if(e.key==='Escape')close()});panel.querySelector('#printBack').focus();
+}
+function printOpen(fromStudent=false){
+ const roster=students();if(!roster.length)return;
+ let kind=speedMode?'speed':activeKind,scope='single',initial=speedMode?speedStudent:selectedStudent,active=printPrefs(kind),chosen=new Set(fromStudent?[roster.find(s=>s.id===initial)?.id||roster[0].id]:roster.map(s=>s.id));
+ let tid='',currentTests=[];
+ const checkbox=(id,label,on)=>'<label style="display:flex;align-items:center;gap:9px;cursor:pointer;margin:0;font-weight:500;line-height:1.3"><input type="checkbox" '+id+' '+(on?'checked':'')+' style="width:17px;height:17px;flex:none;margin:0">'+esc(label)+'</label>';
+ modal('Print elevresultater – '+esc(session()?.name||''),`
+ <p class="hint">Vælg elever, prøver og indhold. Udskriften viser kun den enkelte elevs resultater.</p>
+ <div class="formgrid"><div class="field"><label for="printKind">Prøvetype</label><select id="printKind">${Object.entries(PRINT_KINDS).map(([k,v])=>'<option value="'+k+'" '+(kind===k?'selected':'')+'>'+v+'</option>').join('')}</select></div><div class="field"><label for="printScope">Periode</label><select id="printScope"><option value="single">Én bestemt prøve</option><option value="year">Alle prøver i dette skoleår</option><option value="history">Alle prøver i klassens historik</option></select></div></div>
+ <div class="field" id="printTestField" style="margin-top:12px"><label for="printTest">Prøve</label><select id="printTest"></select></div>
+ <div style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><strong>Elever <span id="printCount" class="hint"></span></strong><div><button type="button" class="btn small outline" id="printAll">Vælg alle</button> <button type="button" class="btn small outline" id="printNone">Fravælg alle</button></div></div><div id="printRoster" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 12px;max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:8px;padding:10px">${roster.map((s,i)=>checkbox('data-print-student="'+i+'"',s.name,chosen.has(s.id))).join('')}</div></div>
+ <div style="margin-top:18px"><strong>Hvad skal med?</strong><div id="printFields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px 12px;margin-top:10px"></div></div>
+ <div class="field" style="margin-top:18px"><label for="printNotes">Plads til håndskrevet lærerkommentar</label><select id="printNotes"><option value="0">Ingen linjer</option><option value="3">3 linjer</option><option value="5">5 linjer</option><option value="8">8 linjer</option></select></div>
+ <p class="hint" id="printSummary" style="margin-top:12px" aria-live="polite"></p>`,()=>{
+  if(!chosen.size||!currentTests.length)return;
+  const picked=scope==='single'?currentTests.filter(t=>t.id===tid):currentTests;
+  if(!picked.length)return;
+  printSavePrefs(kind,active);
+  const html=printDocument(kind,roster.filter(s=>chosen.has(s.id)),picked,active);
+  printPreview(html,chosen.size);
+ },'Forhåndsvis udskrift');
+ const wrap=$('#modal');wrap.setAttribute('role','dialog');wrap.setAttribute('aria-modal','true');wrap.setAttribute('aria-label','Print elevresultater');
+ function summary(){
+  $('#printCount').textContent='('+chosen.size+' af '+roster.length+')';
+  const n=scope==='single'?(tid?1:0):currentTests.length;
+  $('#printSummary').textContent=chosen.size&&n?chosen.size+' elevark · '+n+' prøve(r) · Hver elev starter på en ny side.':!chosen.size?'Vælg mindst én elev.':'Ingen prøver i den valgte periode.';
+  $('#modalSave').disabled=!chosen.size||!n;
+ }
+ function fillFields(){
+  $('#printFields').innerHTML=printFields(kind).map(([k,label])=>checkbox('data-print-field="'+k+'"',label,active.fields[k])).join('');
+  $('#printFields').querySelectorAll('input').forEach(el=>el.onchange=()=>{active.fields[el.dataset.printField]=el.checked});
+  $('#printNotes').value=String(active.notes);
+ }
+ function fillTests(reset=false){
+  currentTests=printTestsFor(kind,selectedSession,scope);
+  if(reset||!currentTests.some(t=>t.id===tid))tid=currentTests.filter(t=>t.sessionId===selectedSession).at(-1)?.id||currentTests.at(-1)?.id||'';
+  const sel=$('#printTest');sel.innerHTML=currentTests.length?currentTests.slice().reverse().map(t=>'<option value="'+esc(t.id)+'">'+esc([t.name,dkDate(printTestDate(kind,t)),db.sessions.find(s=>s.id===t.sessionId)?.name].filter(Boolean).join(' · '))+'</option>').join(''):'<option value="">Ingen prøver</option>';sel.value=tid;
+  $('#printTestField').style.display=scope==='single'?'':'none';
+  summary();
+ }
+ wrap.querySelectorAll('[data-print-student]').forEach(el=>el.onchange=()=>{const id=roster[Number(el.dataset.printStudent)].id;if(el.checked)chosen.add(id);else chosen.delete(id);summary()});
+ function chooseAll(on){chosen=new Set(on?roster.map(s=>s.id):[]);wrap.querySelectorAll('[data-print-student]').forEach(el=>{el.checked=on});summary()}
+ $('#printAll').onclick=()=>chooseAll(true);$('#printNone').onclick=()=>chooseAll(false);
+ $('#printKind').onchange=e=>{printSavePrefs(kind,active);kind=e.target.value;active=printPrefs(kind);fillFields();fillTests(true)};
+ $('#printScope').onchange=e=>{scope=e.target.value;fillTests()};
+ $('#printTest').onchange=e=>{tid=e.target.value;summary()};
+ $('#printNotes').onchange=e=>{active.notes=Number(e.target.value)};
+ fillFields();fillTests(true);
+}
+const beforeStudentPrintRender=render;
+render=function(){
+ beforeStudentPrintRender();
+ if(!session()||!['overview','students'].includes(page)||!students().length)return;
+ const header=$('#view .pagehead');if(!header)return;
+ const actions=document.createElement('div');actions.style.cssText='display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px';
+ [...header.children].slice(1).forEach(el=>actions.appendChild(el));
+ const button=document.createElement('button');button.type='button';button.className='btn outline';button.id='studentPrint';button.textContent=page==='students'?'Print elevresultat':'Print elevresultater';button.onclick=()=>printOpen(page==='students');actions.appendChild(button);header.appendChild(actions);
+};
+
 render();

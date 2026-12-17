@@ -28,4 +28,50 @@ test("Class history follows promotion only",`(()=>{db.sessions=[{id:"a",name:"7.
 test("Historical card uses historical roster",`(()=>{db.students=[{id:"old",sessionId:"a",name:"Old"},{id:"new",sessionId:"b",name:"New"}];return speedClassRows(speedClassHistory()[0])[0].name==="Old"&&speedOverview().includes("Resultatkort")&&!speedOverview().includes("NaN")})()`);
 test('Named reading texts with unknown maxima',`(()=>{db.results=[];const t={id:'r',categories:['A','B','C','D'].map((name,i)=>({id:'c'+i,name,max:0}))};const rows=parseReading('A\\n0/10 10/10\\nB\\n0/10 8/10\\nC\\n0/10 10/10\\nD\\n0/10 9/10').rows;const c=readingResolvedCategories(t,rows);return c.length===4&&c.every((x,i)=>x.max===10&&x.id==='c'+i&&x.name===t.categories[i].name)&&t.categories[0].max===0})()`);
 test('Known maxima and historical results protected',`(()=>{const t={id:'r',categories:[{id:'a',max:10},{id:'b',max:0}]};db.results=[];const rows=[{max:9},{max:10}];if(readingResolvedCategories(t,rows)!==null)return false;rows[0].max=10;if(!readingResolvedCategories(t,rows))return false;db.results=[{testId:'r',status:''}];return readingResolvedCategories(t,rows)===null})()`);
+test('Print fixture with promoted pupils and unrelated class',String.raw`(()=>{
+ db={version:1,sessions:[{id:'p7',name:'7.B',year:'2026/27'},{id:'p8',name:'8.B',year:'2027/28',previousId:'p7'},{id:'other',name:'8.A'}],
+ students:[{id:'a7',sessionId:'p7',name:'Alma'},{id:'a8',sessionId:'p8',name:'Alma' ,previousStudentId:'a7'},{id:'b8',sessionId:'p8',name:'Buster'},{id:'c8',sessionId:'p8',name:'Clara'},{id:'other8',sessionId:'other',name:'Alma'}],
+ tests:[{id:'reading8',sessionId:'p8',kind:'reading',name:'Læsning',date:'2027-12-02',categories:[{id:'r1',name:'Tekst om skoven',max:10},{id:'r2',name:'Novelle',max:10}],grades:[{min:0,max:20,grade:'7'}]},{id:'spelling8',sessionId:'p8',kind:'spelling',name:'Stavning',date:'2027-12-03',categories:[{id:'c1',name:'Komma',max:10}],grades:[]}],
+ results:[{testId:'reading8',studentId:'a8',sessionId:'p8',errors:{r1:2,r2:1},takenDate:'2027-12-02'},{testId:'reading8',studentId:'b8',sessionId:'p8',status:'FRAVÆR'},{testId:'spelling8',studentId:'a8',sessionId:'p8',errors:{c1:2}}],
+ libraryTests:[],speed:{library:[],tests:[{id:'s7',sessionId:'p7',name:'Efterårstekst',date:'2026-12-07',words:1200,questions:10,gradeLevel:7},{id:'s8',sessionId:'p8',name:'Vintertekst',date:'2027-12-07',words:1200,questions:10,gradeLevel:8},{id:'so',sessionId:'other',name:'Hemmelig',date:'2027-12-07',words:1200,questions:10,gradeLevel:8}],results:[{testId:'s7',sessionId:'p7',studentId:'a7',seconds:360,correct:8},{testId:'s8',sessionId:'p8',studentId:'a8',seconds:250,correct:10},{testId:'s8',sessionId:'p8',studentId:'b8',seconds:350,correct:null},{testId:'s8',sessionId:'p8',studentId:'c8',seconds:null,correct:0},{testId:'so',sessionId:'other',studentId:'other8',seconds:10,correct:10}]}};
+ selectedSession='p8';return printTestsFor('speed','p8','history').map(t=>t.id).join(',')==='s7,s8'&&printTestsFor('speed','p8','year').map(t=>t.id).join(',')==='s8'
+})()`);
+test('Print each pupil begins a new report; no names of peers or hidden median',String.raw`(()=>{
+ const p=printPrefs('speed'),ts=printTestsFor('speed','p8','year'),ss=students(),h=printDocument('speed',ss,ts,p),a=printReport('speed',ss[0],ts,p);
+ return (h.match(/<article class="report">/g)||[]).length===3&&(h.match(/<div class="note-line">/g)||[]).length===15&&!a.includes('Buster')&&!a.includes('Klassens median')&&a.includes('288 ord/min.')&&a.includes('4:48–5:20')&&h.includes('break-before:page');
+})()`);
+test('Print partial and zero speed values correctly',String.raw`(()=>{
+ const p=printPrefs('speed'),ts=printTestsFor('speed','p8','year'),ss=students();
+ const b=printReport('speed',ss[1],ts,p),c=printReport('speed',ss[2],ts,p);
+ return b.includes('Mangler svar')&&b.includes('Ikke registreret')&&!b.includes('0 %')&&c.includes('Mangler tid')&&c.includes('0 af 10 rigtige svar')&&c.includes('0 %')&&!c.includes('NaN');
+})()`);
+test('Print historical goal and median, only linked pupils and years',String.raw`(()=>{
+ const p=printPrefs('speed');p.fields.median=true;p.fields.development=true;const ts=printTestsFor('speed','p8','history'),ss=students(),a=printReport('speed',ss[0],ts,p),b=printReport('speed',ss[1],ts,p);
+ return a.includes('5:20–6:00')&&a.includes('4:48–5:20')&&a.includes('Din udvikling')&&a.includes('Klassens justerede median')&&!a.includes('Hemmelig')&&!b.includes('Efterårstekst')&&printMedian('speed',ts[1])===288;
+})()`);
+test('Print reading, spelling, absence, missing records',String.raw`(()=>{
+ const ss=students(),r=printTestsFor('reading','p8','year'),sp=printTestsFor('spelling','p8','year'),a=printReport('reading',ss[0],r,printPrefs('reading')),b=printReport('reading',ss[1],r,printPrefs('reading')),c=printReport('reading',ss[2],r,printPrefs('reading')),d=printReport('spelling',ss[0],sp,printPrefs('spelling'));
+ return a.includes('17 af 20 rigtige')&&a.includes('Tekst 1 – Tekst om skoven')&&b.includes('Fraværende')&&c.includes('Ikke registreret')&&d.includes('Komma')&&d.includes('Ikke fastsat');
+})()`);
+test('Print unchecked fields do not leak through charts or explanations',String.raw`(()=>{
+ const p=printPrefs('speed');for(const k of Object.keys(p.fields))p.fields[k]=false;p.fields.charts=true;p.fields.development=true;p.notes=0;
+ const a=printReport('speed',students()[0],printTestsFor('speed','p8','history'),p);
+ const s=printPrefs('spelling');s.fields.total=s.fields.categories=s.fields.grade=s.fields.time=false;s.notes=0;
+ const b=printReport('spelling',students()[0],printTestsFor('spelling','p8','year'),s);
+ return !['Alma','Efterårstekst','288','ord/min.','2027','Din udvikling','note-line','bar-track','Klassens'].some(x=>a.includes(x))&&!b.includes('Komma')&&!b.includes('8 af 10')&&!b.includes('Din karakter')&&!b.includes('note-line');
+})()`);
+test('Print escaping and no mutation of stored pupil data',String.raw`(()=>{
+ const before=JSON.stringify(db),s={...students()[0],name:'<script>alert(1)</script>'},h=printReport('speed',s,printTestsFor('speed','p8','history'),printPrefs('speed'));
+ return h.includes('&lt;script&gt;')&&!h.includes('<script>')&&before===JSON.stringify(db);
+})()`);
+test('Print preferences are independent of data and other test types',String.raw`(()=>{
+ const memory={};localStorage.getItem=k=>memory[k]||null;localStorage.setItem=(k,v)=>memory[k]=v;
+ const before=JSON.stringify(db),a=printPrefs('speed');a.fields.median=true;a.notes=8;printSavePrefs('speed',a);
+ const b=printPrefs('reading');b.fields.grade=false;b.notes=0;printSavePrefs('reading',b);
+ return printPrefs('speed').fields.median&&printPrefs('speed').notes===8&&!printPrefs('reading').fields.grade&&printPrefs('reading').notes===0&&printPrefs('spelling').notes===5&&Object.keys(memory).join(',')===PRINT_PREF_KEY&&before===JSON.stringify(db);
+})()`);
+test('Print historical pupil without matching class is not assigned another pupil',String.raw`(()=>{
+ const h=printReport('speed',students()[1],printTestsFor('speed','p8','history').slice(0,1),printPrefs('speed'));
+ return h.includes('ikke tilknyttet klassen')&&!h.includes('160 ord/min.');
+})()`);
 console.log(count+' tests');
