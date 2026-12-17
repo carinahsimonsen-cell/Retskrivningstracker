@@ -98,12 +98,26 @@ test('Print grade 9 open-ended target and shared chart scale',String.raw`(()=>{
 test('Print reading-speed reminder always exactly once per pupil, not other test types',String.raw`(()=>{
  const p=printPrefs('speed');for(const k of Object.keys(p.fields))p.fields[k]=false;p.notes=0;
  const t=printTestsFor('speed','p8','history'),a=printReport('speed',students()[0],t,p),b=printReport('speed',students()[1],[],p),c=printReport('reading',students()[0],[],printPrefs('reading'));
- return [a,b].every(h=>(h.match(/class="speed-learning-note"/g)||[]).length===1&&h.includes('skal helst være ens')&&h.includes('alle svar er rigtige'))&&!c.includes('speed-learning-note');
+ return [a,b].every(h=>(h.match(/class="speed-learning-note"/g)||[]).length===1&&h.includes('skal helst være nogenlunde ens')&&h.includes('tager højde for din læseforståelse'))&&!c.includes('speed-learning-note');
 })()`);
 test('Print previous combined goal choice migrates without changing saved preferences',String.raw`(()=>{
  localStorage.setItem(PRINT_PREF_KEY,JSON.stringify({speed:{fields:{goal:false},notes:3}}));
  const a=printPrefs('speed');if(a.fields.goal||a.fields.expectedTime||a.notes!==3)return false;
  a.fields.expectedTime=true;printSavePrefs('speed',a);
  const b=printPrefs('speed');return !b.fields.goal&&b.fields.expectedTime&&b.notes===3;
+})()`);
+test('Print describes adjusted reading speed as a rough estimate without revealing formula',String.raw`(()=>{
+ const t=printTestsFor('speed','p8','year')[0],r=printRecord('speed',t,'a8'),p=printPrefs('speed');p.fields.adjusted=true;p.fields.charts=true;
+ const h=printReport('speed',students()[0],[t],p),c=speedCalc(t,r);
+ return h.includes('vejledende skøn, der tager højde for din læseforståelse')&&h.includes('Vejledende skøn')&&h.includes('Justeret hastighed (ca.)')&&!h.includes('ganget med')&&!h.includes('andelen af rigtige svar')&&c.w===288&&c.j===288;
+})()`);
+test('Reading speed teacher overviews distinguish estimate from measured reading speed',String.raw`(()=>{
+ selectedSession='p8';speedStudent='a8';
+ const a=speedOverview(),b=speedStudents();
+ return [a,b].every(h=>h.includes('Justeret læsehastighed (vejledende skøn)')&&h.includes('Justeret (ca.)')&&h.includes('Reel læsehastighed'));
+})()`);
+test('Unchanged adjusted speed formula with wrong answers and different test sizes',String.raw`(()=>{
+ const a=speedCalc({words:1100,questions:10},{seconds:300,correct:9}),b=speedCalc({words:1100,questions:5},{seconds:300,correct:4});
+ return a.w===220&&a.f===90&&a.j===198&&b.w===220&&b.f===80&&b.j===176;
 })()`);
 console.log(count+' tests');
